@@ -1,5 +1,5 @@
 /**
- * FermentadoresApp.gs — servidor de la app de fermentadores de Hammurabier (V1).
+ * FermentadoresApp.gs — servidor de la app de fermentadores de Hammurabier (V2).
  *
  * Web app de Apps Script (proyecto aparte) que abre la hoja Bitacora_Fermentadores_2026
  * (SISTEMA DE INOCUIDAD 2026 / 05 - Trazabilidad). Ejecuta como el dueño.
@@ -12,6 +12,13 @@
  *   vaciar  {fm, fecha, usuario, nota, id, forzar}
  *   historial {fm, n}                   → últimos n movimientos del FM
  * Toda escritura devuelve { ok, estado } o { ok:false, motivo, forzable }.
+ * usuario debe ser uno de USUARIOS (lista cerrada; la página la muestra como lista).
+ *
+ * Registro por lote (V2): al vaciar un FM, o al abrir un lote encima de otro, se
+ * guarda una hoja con todos los movimientos de ese lote en ese FM, en la carpeta del
+ * lote (05 - Trazabilidad/Lotes/<lote> - <producto>); si no existe, en
+ * App Fermentadores/Registros por lote. La escritura no falla si el registro falla:
+ * la respuesta trae registro: { ok, url | motivo }.
  *
  * Clave de planta: si la propiedad de script CLAVE existe, cada llamada debe
  * traer &clave=<CLAVE>; si no, responde { ok:false, clave:true }.
@@ -21,7 +28,7 @@
  * bajo LockService; un id repetido se rechaza (reintentar es seguro).
  */
 
-var VERSION = 'V1';
+var VERSION = 'V2';
 var HOJA_ID = '1s8XtSHaJ27FXtrG-vy897btuI73Y5RN66qZWa2aYUJk'; // Bitacora_Fermentadores_2026
 var HOJA_ESTADO = 'Fermentadores';
 var HOJA_MOVS = 'Movimientos';
@@ -36,6 +43,11 @@ var E_COLS = 13;
 var M = { FECHA: 1, FM: 2, ACCION: 3, LOTE: 4, PRODUCTO: 5, PRESION: 6, TEMP: 7,
           NOTA: 8, USUARIO: 9, ANOTADO: 10, ID: 11 };
 var M_COLS = 11;
+
+var USUARIOS = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
+var CARPETA_LOTES = 'Lotes';                       // hermana de la hoja, en 05 - Trazabilidad
+var CARPETA_APP = 'App Fermentadores';             // respaldo: App Fermentadores/Registros por lote
+var CARPETA_RESPALDO = 'Registros por lote';
 
 var CON_LOTE = 'CON LOTE';
 var VACIO = 'VACIO';
@@ -157,6 +169,7 @@ function escribir_(d, accion) {
   if (f.texto > ahora_() && minutos_(ahora_(), f.texto) > 10) return rechazo_('La fecha y hora está en el futuro.');
   var usuario = String(d.usuario || '').trim();
   if (!usuario) return rechazo_('Falta quién registra.');
+  if (USUARIOS.indexOf(usuario) < 0) return rechazo_('Solo registran: ' + USUARIOS.join(', ') + '.');
   var id = String(d.id || '').trim();
   if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) return rechazo_('Falta el identificador del movimiento.');
 
@@ -178,7 +191,9 @@ function escribir_(d, accion) {
     r[E.CONFIRMADO - 1] = 'SI';
     fila.setValues([r]);
     SpreadsheetApp.flush();
-    return { ok: true, estado: leerEstado_() };
+    var out = { ok: true, estado: leerEstado_() };
+    if (res.exportar) out.registro = exportarLote_(res.exportar.fm, res.exportar.lote, res.exportar.producto, f.texto);
+    return out;
   } finally {
     lock.releaseLock();
   }
@@ -255,6 +270,7 @@ function lote_(d, act, estado, fecha) {
     if (!d.forzar) return rechazo_(act.fm + ' todavía tiene el lote ' + act.lote + '. ¿Reemplazarlo sin registrar el vaciado?', true);
     extras.push('[LOTE sobre ' + act.lote + ' sin vaciado]');
   }
+  var anterior = act.estado === CON_LOTE ? { fm: act.fm, lote: act.lote, producto: act.producto } : null;
   var otro = estado.filter(function (x) { return x.fm !== act.fm && x.estado === CON_LOTE && x.lote === lote; })[0];
   if (otro) {
     if (!d.forzar) return rechazo_('El lote ' + lote + ' ya está en ' + otro.fm + '. ¿Abrirlo también en ' + act.fm + '?', true);
@@ -263,6 +279,7 @@ function lote_(d, act, estado, fecha) {
   return {
     ok: true,
     mov: [fecha, act.fm, 'LOTE', lote, prod, '', '', nota_(d, extras.join(' '))],
+    exportar: anterior,
     cambios: function (r) {
       r[E.ESTADO - 1] = CON_LOTE; r[E.LOTE - 1] = lote; r[E.PRODUCTO - 1] = prod; r[E.DESDE - 1] = fecha;
       r[E.PRESION - 1] = ''; r[E.F_PRESION - 1] = ''; r[E.TEMP - 1] = ''; r[E.F_TEMP - 1] = ''; r[E.PURGA - 1] = '';
@@ -275,9 +292,60 @@ function vaciar_(d, act, estado, fecha) {
   return {
     ok: true,
     mov: [fecha, act.fm, 'VACIADO', act.lote, act.producto, '', '', nota_(d, '')],
+    exportar: { fm: act.fm, lote: act.lote, producto: act.producto },
     cambios: function (r) {
       r[E.ESTADO - 1] = VACIO; r[E.LOTE - 1] = ''; r[E.PRODUCTO - 1] = ''; r[E.DESDE - 1] = fecha;
       r[E.PRESION - 1] = ''; r[E.F_PRESION - 1] = ''; r[E.TEMP - 1] = ''; r[E.F_TEMP - 1] = ''; r[E.PURGA - 1] = '';
     }
   };
+}
+
+// ---------- registro por lote ----------
+
+/** Hoja con todos los movimientos del lote en el FM, en la carpeta del lote. Nunca lanza. */
+function exportarLote_(fm, lote, producto, fecha) {
+  try {
+    if (!lote) return { ok: false, motivo: 'Sin lote que guardar.' };
+    var h = hoja_(HOJA_MOVS), n = h.getLastRow() - 1;
+    var vals = n > 0 ? h.getRange(2, 1, n, M_COLS).getValues() : [];
+    var filas = vals.filter(function (r) { return texto_(r[M.FM - 1]) === fm && texto_(r[M.LOTE - 1]) === lote; })
+      .map(function (r) {
+        return [texto_(r[M.FECHA - 1]), texto_(r[M.ACCION - 1]), r[M.PRESION - 1], r[M.TEMP - 1],
+                texto_(r[M.NOTA - 1]), texto_(r[M.USUARIO - 1]), texto_(r[M.ANOTADO - 1])];
+      });
+    filas.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+    var nombre = 'REG-FM_' + lote + '_' + fm + '_' + fecha.slice(0, 10);
+    var ss = SpreadsheetApp.create(nombre);
+    var sh = ss.getSheets()[0];
+    sh.setName('Registro');
+    var cab = [['Registro del fermentador por lote', '', '', '', '', '', ''],
+               ['Lote: ' + lote, 'Producto: ' + (producto || ''), 'Fermentador: ' + fm, 'Generado: ' + ahora_(), '', '', ''],
+               ['', '', '', '', '', '', ''],
+               ['Fecha y hora', 'Acción', 'Presión (psi)', 'Temperatura (°C)', 'Observación', 'Registró', 'Anotado el']];
+    sh.getRange(1, 1, cab.length, 7).setValues(cab);
+    if (filas.length) sh.getRange(cab.length + 1, 1, filas.length, 7).setValues(filas);
+    sh.getRange(1, 1).setFontWeight('bold'); sh.getRange(4, 1, 1, 7).setFontWeight('bold');
+    sh.setFrozenRows(4);
+    var carpeta = carpetaDelLote_(lote);
+    DriveApp.getFileById(ss.getId()).moveTo(carpeta);
+    return { ok: true, url: ss.getUrl(), nombre: nombre, carpeta: carpeta.getName(), filas: filas.length };
+  } catch (e) {
+    console.error('exportarLote_ ' + lote + ': ' + e);
+    return { ok: false, motivo: String(e && e.message || e) };
+  }
+}
+
+/** 05 - Trazabilidad/Lotes/<lote>…; si no está, App Fermentadores/Registros por lote (se crea). */
+function carpetaDelLote_(lote) {
+  var padres = DriveApp.getFileById(HOJA_ID).getParents();
+  var traz = padres.hasNext() ? padres.next() : DriveApp.getRootFolder();
+  var it = traz.getFoldersByName(CARPETA_LOTES);
+  if (it.hasNext()) {
+    var lotes = it.next(), sub = lotes.getFolders();
+    while (sub.hasNext()) { var c = sub.next(); if (c.getName().indexOf(lote) === 0) return c; }
+  }
+  var appIt = traz.getFoldersByName(CARPETA_APP);
+  var app = appIt.hasNext() ? appIt.next() : traz;
+  var r = app.getFoldersByName(CARPETA_RESPALDO);
+  return r.hasNext() ? r.next() : app.createFolder(CARPETA_RESPALDO);
 }

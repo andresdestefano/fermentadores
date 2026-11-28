@@ -34,7 +34,7 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
 
   // lectura FM02
   await pg.locator('section[aria-label=FM02] >> button:text-is("Lectura")').click();
-  await pg.fill('#f-pres', '12,5'); await pg.fill('#f-temp', '0.5'); await pg.fill('#f-who', 'Prueba');
+  await pg.fill('#f-pres', '12,5'); await pg.fill('#f-temp', '0.5'); await pg.selectOption('#f-who', 'Noelia Flores');
   ok((await pg.textContent('#f-save')) === 'Guardar lectura FM02', 'el botón dice el verbo y el FM');
   await pg.click('#f-save');
   await pg.waitForSelector('#sheet', { state: 'hidden' });
@@ -45,7 +45,7 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   await pg.locator('section[aria-label=FM02] >> button:text-is("Historial")').click();
   await pg.waitForSelector('#h-list li:not(.hempty)');
   const h2 = await pg.textContent('#h-list');
-  ok(h2.includes('12.5 psi') && h2.includes('0.5 °C') && h2.includes('Registró: Prueba'), 'historial FM02 con la lectura y quién');
+  ok(h2.includes('12.5 psi') && h2.includes('0.5 °C') && h2.includes('Registró: Noelia Flores'), 'historial FM02 con la lectura y quién');
   ok((await pg.locator('#h-chart svg circle').count()) === 2 && await pg.isVisible('#h-leg'), 'curvas con un punto de presión y uno de temperatura');
   ok((await pg.getAttribute('#h-seg [data-v=lote]', 'aria-pressed')) === 'true', 'abre en Este lote');
   await pg.click('#h-close');
@@ -86,12 +86,23 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
 
   // vaciar FM06 y abrir lote
   await pg.locator('section[aria-label=FM06] >> button:text-is("Vaciar")').click();
+  ok((await pg.inputValue('#f-who')) === 'Noelia Flores', 'recuerda quién registró');
   await pg.click('#f-save'); await pg.waitForSelector('#sheet', { state: 'hidden' });
   ok(await pg.locator('section[aria-label=FM06] >> text=Vacío').isVisible(), 'FM06 queda vacío');
+  const regs = await (await pg.request.get('http://localhost:8765/__registros')).json();
+  ok(regs.length === 1 && regs[0].carpeta === 'L2629501 - Lalemana' && regs[0].nombre.startsWith('REG-FM_L2629501_FM06_')
+     && regs[0].filas.some(f => f && f[1] === 'VACIADO'), 'al vaciar, el registro del lote queda en su carpeta');
+  ok((await pg.textContent('#toast')).includes('Registro del lote'), 'avisa que guardó el registro del lote');
   await pg.locator('section[aria-label=FM06] >> button:text-is("Abrir lote")').click();
-  await pg.fill('#f-lot', 'l2632501'); await pg.fill('#f-prod', 'Prueba IPA');
+  ok(/^26\d{3}01$/.test(await pg.inputValue('#f-lot')), 'sugiere el lote por la fecha');
+  ok((await pg.locator('#f-who option').allTextContents()).join('|').includes('Carolina Castro|Andrés De Stefano|Claude (funcionario IA)'), 'lista cerrada de quién registra');
+  await pg.fill('#f-lot', 'x2632-501'); ok((await pg.inputValue('#f-lot')) === '2632501', 'el lote solo acepta números');
+  await pg.selectOption('#f-prod', '__otro__'); ok(await pg.isVisible('#f-prod-otro'), 'Otro producto pide el nombre');
+  await pg.selectOption('#f-prod', 'Lalemana Helles'); ok(await pg.isHidden('#f-prod-otro'), 'producto de la lista');
   await pg.click('#f-save'); await pg.waitForSelector('#sheet', { state: 'hidden' });
   ok(await pg.locator('section[aria-label=FM06] >> text=L2632501').isVisible(), 'FM06 con lote nuevo');
+  const ajeno = await (await pg.request.get('http://localhost:8765/exec?api=purga&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Fulano', id: 'prueba-ajeno' })))).json();
+  ok(!ajeno.ok && ajeno.motivo.startsWith('Solo registran'), 'el servidor rechaza a quien no está en la lista');
 
   // sin conexión: muestra la foto guardada con aviso
   await pg.request.get('http://localhost:8765/__down?v=1');

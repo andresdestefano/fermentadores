@@ -160,6 +160,12 @@ a { color: var(--accent); }
 .ctx { color: var(--muted); font-size: .95rem; margin-top: -6px; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: .88rem; font-weight: 700; color: var(--muted); min-width: 0; }
+select { font-family: var(--f-ui); font-size: 16px; font-weight: 600; color: var(--ink); background: var(--bg);
+  border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 11px; min-height: 46px; width: 100%; }
+.lotin { display: flex; align-items: stretch; }
+.lotin b { font-family: var(--f-num); font-size: 16px; display: flex; align-items: center; padding: 0 10px; border: 1.5px solid var(--line);
+  border-right: 0; border-radius: 10px 0 0 10px; background: var(--chip); color: var(--ink); }
+.lotin input { border-radius: 0 10px 10px 0; }
 input, textarea { font-family: var(--f-num); font-size: 16px; color: var(--ink); background: var(--bg);
   border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 11px; min-height: 46px; width: 100%; }
 textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
@@ -236,17 +242,18 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       <label for="f-temp">Temperatura (°C)<input id="f-temp" inputmode="decimal" autocomplete="off" placeholder="ej. 0.5"></label>
     </div>
     <div id="grp-lot" class="row">
-      <label for="f-lot">Lote<input id="f-lot" autocomplete="off" autocapitalize="characters" placeholder="L2632301"></label>
-      <label for="f-prod">Producto<input id="f-prod" autocomplete="off" placeholder="Nombre del producto"></label>
+      <label for="f-lot">Lote<span class="lotin"><b>L</b><input id="f-lot" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="2632301"></span></label>
+      <label for="f-prod">Producto<select id="f-prod"></select></label>
+      <label for="f-prod-otro" id="lbl-prod-otro" hidden>Nombre del producto nuevo<input id="f-prod-otro" autocomplete="off"></label>
     </div>
     <div id="grp-key">
       <label for="f-key">Clave de planta<input id="f-key" type="password" autocomplete="current-password"></label>
     </div>
     <div class="row" id="grp-common">
       <label for="f-when">Fecha y hora<input id="f-when" type="datetime-local"></label>
-      <label for="f-who">Registró<input id="f-who" autocomplete="name" placeholder="Nombre"></label>
+      <label for="f-who">Registró<select id="f-who"></select></label>
     </div>
-    <label for="f-note" id="lbl-note">Nota (opcional)<textarea id="f-note"></textarea></label>
+    <label for="f-note" id="lbl-note">Observación (opcional)<textarea id="f-note"></textarea></label>
     <div class="reject" id="f-err" role="alert" hidden></div>
     <div class="progress" id="f-prog" hidden><i></i></div>
     <div class="formbtns">
@@ -285,8 +292,15 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   "use strict";
   // ====== CONFIG: URL /exec de la web app de Apps Script ======
   var API = 'https://script.google.com/macros/s/AKfycbz2IRRaOMZPAO7pp3EXBoNtib0kjk3rbp5Z9pYurAR-nKpoOnc3jil5k8KqpVSNbvwUwA/exec';
-  var VERSION_PAGINA = 'V2.2';
+  var VERSION_PAGINA = 'V2.3';
   var FMS = ['FM01', 'FM02', 'FM03', 'FM04', 'FM05', 'FM06'];
+  // Quienes registran (el servidor V2 rechaza otros nombres) y productos para abrir lote.
+  var QUIENES = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
+  var PRODUCTOS = ['Tortuguero American IPA', 'Puerto Viejo Sweet Stout', 'Escalante Irish Red Ale', 'Lalemana Helles',
+    'Hadouken Rice Lager', 'Rosa Brutal Brut IPA', 'Lágrimas de Cocodrilo', 'Hopyverse West Coast IPA', 'IPA San José Primate',
+    'Primate Lager', 'La Compa Irish Red Ale', 'Selva Roja Red Lager', 'Grifo Alto', 'DOTA', 'Soberanos Session IPA',
+    'Reishi Ginger Elixir', 'Reishi Root Elixir'];
+  var OTRO = '__otro__';
   var STALE_H = 24;            // lectura vieja: más de 24 h
   var SNAP_OLD_MIN = 10;       // foto de estados vieja: más de 10 min
 
@@ -303,6 +317,17 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   function num(v) { if (v === null || v === undefined) return null; var t = String(v).trim().replace(',', '.'); if (!t) return null; var n = Number(t); return isFinite(n) ? n : NaN; }
   function f1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function opciones(sel, lista, vacio, extra) {
+    sel.textContent = '';
+    var o0 = el('option', '', vacio); o0.value = ''; sel.appendChild(o0);
+    lista.forEach(function (n) { var o = el('option', '', n); o.value = n; sel.appendChild(o); });
+    if (extra) { var ox = el('option', '', extra); ox.value = OTRO; sel.appendChild(ox); }
+  }
+  // Código de lote sugerido por la fecha: L + año (2 cifras) + día del año (3) + 01.
+  function loteSugerido(d) {
+    var ini = new Date(d.getFullYear(), 0, 1), dia = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - ini) / 864e5) + 1;
+    return String(d.getFullYear()).slice(2) + ('00' + dia).slice(-3) + '01';
+  }
   function newId() { var a = new Uint8Array(9); (window.crypto || window.msCrypto).getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
 
   // ---------- API ----------
@@ -455,12 +480,20 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     $('grp-lot').hidden = kind !== 'lote';
     $('grp-key').hidden = kind !== 'clave';
     $('grp-common').hidden = kind === 'clave'; $('lbl-note').hidden = kind === 'clave';
-    ['f-pres', 'f-temp', 'f-lot', 'f-prod', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
-    $('f-when').value = inputNow(); $('f-who').value = ls('fmQuien') || '';
+    ['f-pres', 'f-temp', 'f-lot', 'f-prod-otro', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
+    $('f-when').value = inputNow();
+    var quien = ls('fmQuien'); $('f-who').value = QUIENES.indexOf(quien) >= 0 ? quien : '';
+    if (kind === 'lote') {
+      var prods = PRODUCTOS.slice();
+      (estado || []).forEach(function (x) { if (x.producto && prods.indexOf(x.producto) < 0) prods.push(x.producto); });
+      opciones($('f-prod'), prods, 'Elige el producto', 'Otro producto…');
+      $('lbl-prod-otro').hidden = true;
+      $('f-lot').value = loteSugerido(new Date()); form.loteAuto = true;
+    }
     $('f-save').textContent = TXT[kind].b + (fm ? ' ' + fm : '');
     limpiarError(); $('f-save').disabled = false; $('f-prog').hidden = true;
     $('scrim').hidden = false; $('sheet').hidden = false;
-    setTimeout(function () { var f = { lectura: 'f-pres', lote: 'f-lot', clave: 'f-key' }[kind] || 'f-who'; $(f).focus(); }, 30);
+    setTimeout(function () { var f = { lectura: 'f-pres', lote: 'f-prod', clave: 'f-key' }[kind] || 'f-who'; $(f).focus(); }, 30);
   }
   function limpiarError() { $('f-err').hidden = true; $('f-err').textContent = ''; $('f-force').hidden = true; }
   function error(t, forzable) { $('f-err').textContent = t; $('f-err').hidden = false; $('f-force').hidden = !forzable; }
@@ -476,7 +509,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
 
   // ---------- historial ----------
   var hist = null, histPide = 0;
-  var ACCION = { 'LECTURA': 'Lectura', 'PURGA DE CONO': 'Purga de cono', 'LOTE': 'Abrir lote', 'VACIADO': 'Vaciado' };
+  var ACCION = { 'LECTURA': 'Lectura', 'PURGA DE CONO': 'Purga de cono', 'LOTE': 'Abrir lote', 'VACIADO': 'Vaciado', 'OBSERVACION': 'Observación' };
   function esNum(v) { return typeof v === 'number' && isFinite(v); }
   function abrirHist(fm, s) {
     if (form) return;
@@ -536,7 +569,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     var serie = function (k) { return movs.filter(function (m) { return m.accion === 'LECTURA' && esNum(m[k]); }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), v: m[k], f: m.fecha }; }); };
     var P = serie('presion'), T = serie('temperatura');
     if (!P.length && !T.length) return el('div', 'hempty', 'Todavía no hay lecturas para dibujar curvas.');
-    var ev = movs.filter(function (m) { return m.accion !== 'LECTURA'; }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), a: m.accion, f: m.fecha }; });
+    var ev = movs.filter(function (m) { return m.accion === 'PURGA DE CONO' || m.accion === 'LOTE' || m.accion === 'VACIADO'; }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), a: m.accion, f: m.fecha }; });
     var ts = P.concat(T).map(function (x) { return x.t; });
     var t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
     ev = ev.filter(function (e) { return e.t >= t0 - 864e5 * 3 && e.t <= t1 + 864e5 * 3; });
@@ -581,6 +614,10 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   }
 
   $('form').addEventListener('input', function () { if (form) form.sucio = true; });
+  $('f-prod').addEventListener('change', function () { $('lbl-prod-otro').hidden = $('f-prod').value !== OTRO; if (!$('lbl-prod-otro').hidden) $('f-prod-otro').focus(); });
+  $('f-lot').addEventListener('input', function () { if (form) form.loteAuto = false; var v = $('f-lot').value.replace(/\D/g, '').slice(0, 7); if (v !== $('f-lot').value) $('f-lot').value = v; });
+  $('f-when').addEventListener('change', function () { var d = new Date($('f-when').value); if (form && form.kind === 'lote' && form.loteAuto && !isNaN(d.getTime())) $('f-lot').value = loteSugerido(d); });
+  opciones($('f-who'), QUIENES, 'Elige quién registra');
   $('f-cancel').addEventListener('click', function () { cerrar(false); });
   $('scrim').addEventListener('click', function () { if (hist) cerrarHist(); else cerrar(false); });
   document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; if (hist) cerrarHist(); else if (form) cerrar(false); });
@@ -592,7 +629,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     var w = $('f-when').value, d = w ? new Date(w) : null;
     if (!d || isNaN(d.getTime())) return { err: 'Indica la fecha y hora.' };
     if (d.getTime() - Date.now() > 10 * 60000) return { err: 'La fecha y hora está en el futuro.' };
-    var who = $('f-who').value.trim(); if (!who) return { err: 'Indica quién registra.' };
+    var who = $('f-who').value; if (!who) return { err: 'Elige quién registra.' };
     var o = { fm: form.fm, fecha: stamp(d), usuario: who, nota: $('f-note').value.trim(), id: form.id };
     if (k === 'lectura') {
       var p = num($('f-pres').value), t = num($('f-temp').value);
@@ -600,9 +637,11 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       if (p === null && t === null) return { err: 'Anota la presión, la temperatura o las dos.' };
       o.presion = p; o.temperatura = t;
     } else if (k === 'lote') {
-      o.lote = $('f-lot').value.trim().toUpperCase(); o.producto = $('f-prod').value.trim();
-      if (!/^L\d{7}$/.test(o.lote)) return { err: 'El lote va como L + 7 dígitos, por ejemplo L2632301.' };
-      if (!o.producto) return { err: 'Indica el producto.' };
+      var dig = $('f-lot').value.replace(/\D/g, '');
+      o.lote = 'L' + dig;
+      o.producto = $('f-prod').value === OTRO ? $('f-prod-otro').value.trim() : $('f-prod').value;
+      if (dig.length !== 7) return { err: 'El lote lleva 7 números después de la L, por ejemplo 2632301.' };
+      if (!o.producto) return { err: 'Elige el producto.' };
     }
     return { datos: o };
   }
@@ -622,7 +661,8 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       if (res && res.ok) {
         enviando = false; cerrar(true);
         aplicar(res.estado, Date.now()); marcarFrescura();
-        toast((res.repetido ? 'Ya estaba guardado: ' : 'Guardado: ') + TXT[kind].t.toLowerCase() + ' ' + fm);
+        if (res.registro && !res.registro.ok) banner('bad', 'Se guardó, pero el registro del lote no se pudo crear en su carpeta: ' + (res.registro.motivo || 'sin detalle') + '. Avisa a Andrés.');
+        toast((res.repetido ? 'Ya estaba guardado: ' : 'Guardado: ') + TXT[kind].t.toLowerCase() + ' ' + fm + (res.registro && res.registro.ok ? '. Registro del lote en su carpeta' : ''));
         return;
       }
       error((res && res.motivo) || 'El servidor no guardó nada.', res && res.forzable);
