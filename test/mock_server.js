@@ -29,8 +29,30 @@ const sheets = {
   Movimientos: makeSheet([H_M])
 };
 const pad = n => String(n).padStart(2, '0');
+// Drive simulado: 05 - Trazabilidad/{Lotes/<carpetas de lote>, App Fermentadores}
+const registros = [];
+const iter = a => { let i = 0; return { hasNext: () => i < a.length, next: () => a[i++] }; };
+function folder(name, hijos = []) {
+  const f = { name, hijos, getName: () => name, getFolders: () => iter(f.hijos),
+    getFoldersByName: n => iter(f.hijos.filter(h => h.name === n)),
+    createFolder: n => { const c = folder(n); f.hijos.push(c); return c; } };
+  return f;
+}
+const traz = folder('05 - Trazabilidad', [folder('Lotes', [folder('L2629501 - Lalemana'), folder('L2632401 - Puerto Viejo Sweet Stout')]), folder('App Fermentadores')]);
+const archivos = {};
+function nuevaHoja(nombre) {
+  const id = 'ss' + (Object.keys(archivos).length + 1), celdas = [];
+  const rango = (r, c) => ({ setValues: v => v.forEach((fila, i) => { celdas[r - 1 + i] = fila.slice(); }), setFontWeight: () => {} });
+  const ss = { getId: () => id, getUrl: () => 'https://docs.google.com/spreadsheets/d/' + id,
+    getSheets: () => [{ setName: () => {}, getRange: rango, setFrozenRows: () => {} }] };
+  archivos[id] = { nombre, celdas };
+  return ss;
+}
 const ctx = {
-  SpreadsheetApp: { openById: () => ({ getSheetByName: n => sheets[n] || null }), flush: () => {} },
+  SpreadsheetApp: { openById: () => ({ getSheetByName: n => sheets[n] || null }), flush: () => {}, create: nuevaHoja },
+  DriveApp: { getFileById: id => ({ getParents: () => iter([traz]),
+    moveTo: f => registros.push({ nombre: archivos[id].nombre, carpeta: f.getName(), filas: archivos[id].celdas }) }),
+    getRootFolder: () => traz },
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k === 'CLAVE' && CLAVE) ? CLAVE : null }) },
   Utilities: { formatDate: d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` },
@@ -52,6 +74,7 @@ if (require.main === module) {
       res.end(out.text); return;
     }
     if (u.pathname === '/__down') { globalThis.__down = u.searchParams.get('v') === '1'; res.end('ok'); return; }
+    if (u.pathname === '/__registros') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(registros)); return; }
     if (u.pathname === '/__movs') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(sheets.Movimientos.data)); return; }
     const TIPOS = { '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
     const ext = path.extname(u.pathname);
