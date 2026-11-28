@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="cielo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22325a"/>
+      <stop offset="1" stop-color="#141e36"/>
+    </linearGradient>
+    <linearGradient id="acero" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8b96a3"/>
+      <stop offset=".22" stop-color="#e9edf1"/>
+      <stop offset=".45" stop-color="#ffffff"/>
+      <stop offset=".75" stop-color="#c3cbd4"/>
+      <stop offset="1" stop-color="#7e8996"/>
+    </linearGradient>
+    <linearGradient id="cerveza" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3c64b"/>
+      <stop offset="1" stop-color="#d9822b"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#cielo)"/>
+  <!-- sol de El Viaje detrás del tanque -->
+  <circle cx="356" cy="150" r="78" fill="#e06a2c"/>
+  <circle cx="356" cy="150" r="58" fill="#f3c64b"/>
+  <!-- ruta -->
+  <path d="M-10 440 C 120 400, 160 470, 280 430 S 460 380, 530 410" fill="none" stroke="#e06a2c" stroke-width="10" stroke-linecap="round" stroke-dasharray="2 22" opacity=".9"/>
+  <!-- tanque cilindrocónico -->
+  <g>
+    <!-- patas -->
+    <path d="M188 360 L172 448 M324 360 L340 448" stroke="#9aa4b0" stroke-width="12" stroke-linecap="round"/>
+    <!-- domo -->
+    <path d="M168 150 C168 96, 344 96, 344 150 Z" fill="url(#acero)"/>
+    <!-- cuerpo -->
+    <rect x="168" y="148" width="176" height="176" fill="url(#acero)"/>
+    <!-- cono -->
+    <path d="M168 322 L344 322 L270 404 L242 404 Z" fill="url(#acero)"/>
+    <!-- válvula -->
+    <rect x="244" y="402" width="24" height="22" rx="4" fill="#7e8996"/>
+    <!-- visor con cerveza -->
+    <rect x="214" y="172" width="84" height="128" rx="42" fill="#1c2a4a"/>
+    <rect x="222" y="206" width="68" height="86" rx="34" fill="url(#cerveza)"/>
+    <rect x="222" y="200" width="68" height="20" rx="10" fill="#fff6e0"/>
+    <circle cx="244" cy="268" r="6" fill="#fff6e0" opacity=".85"/>
+    <circle cx="266" cy="246" r="4.5" fill="#fff6e0" opacity=".85"/>
+    <circle cx="252" cy="232" r="3.5" fill="#fff6e0" opacity=".85"/>
+    <!-- aro -->
+    <rect x="168" y="314" width="176" height="10" fill="#6f7a87" opacity=".6"/>
+    <!-- manómetro -->
+    <line x1="256" y1="104" x2="256" y2="84" stroke="#9aa4b0" stroke-width="8"/>
+    <circle cx="256" cy="66" r="24" fill="#fffaf2" stroke="#6f7a87" stroke-width="6"/>
+    <line x1="256" y1="66" x2="270" y2="54" stroke="#e06a2c" stroke-width="5" stroke-linecap="round"/>
+  </g>
+</svg>
