@@ -177,6 +177,29 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   background: var(--marca-1); color: #fffaf2; padding: 11px 18px; border-radius: 999px; z-index: 30; font-weight: 700; max-width: calc(100% - 32px);
   border: 2px solid var(--marca-3); }
+/* Historial por FM: se abre tocando el tanque o el botón Historial */
+.tank { cursor: pointer; }
+.tank:focus-visible { outline: 3px solid var(--marca-2); outline-offset: 6px; border-radius: 18px; }
+.hist { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.hist .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.hist h3 { margin: 6px 0 0; font-family: var(--f-tit); font-size: 1.05rem; font-weight: 800; }
+.seg { display: inline-flex; align-self: flex-start; border: 1.5px solid var(--line); border-radius: 999px; overflow: hidden; }
+.seg button { font-family: var(--f-ui); font-weight: 700; font-size: .95rem; background: transparent; color: var(--ink); border: 0; padding: 7px 16px; min-height: 40px; cursor: pointer; }
+.seg button[aria-pressed=true] { background: var(--marca-2); color: #fffaf2; }
+.seg button:disabled { color: var(--muted); cursor: default; }
+.chart { width: 100%; height: auto; display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+.chart text { font-family: var(--f-num); font-size: 9px; fill: var(--muted); }
+.chart .ttl { font-family: var(--f-ui); font-size: 10.5px; font-weight: 700; fill: var(--ink); }
+.leg { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: .86rem; color: var(--muted); }
+.leg i { display: inline-block; width: 14px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 5px; }
+.hlist { list-style: none; margin: 0; padding: 0; }
+.hlist li { padding: 10px 2px; border-top: 1px solid var(--line); display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: baseline; }
+.hlist .w { grid-column: 1 / -1; font-family: var(--f-num); font-size: .78rem; color: var(--muted); }
+.hlist .a { font-weight: 700; }
+.hlist .v { font-family: var(--f-num); text-align: right; }
+.hlist .n { grid-column: 1 / -1; border-left: 3px solid var(--marca-3); padding: 2px 0 2px 9px; margin-top: 3px; }
+.hlist .u { grid-column: 1 / -1; font-size: .82rem; color: var(--muted); }
+.hempty { color: var(--muted); padding: 8px 2px; }
 [hidden] { display: none !important; }
 @media (max-width: 420px) { .row { grid-template-columns: 1fr; } .val .num { font-size: 1.4rem; } h1 { font-size: 1.7rem; } }
 @media (max-width: 700px) { .dome { height: 36px; } .cone, .cone-edge { height: 44px; } .cone-edge { margin-top: -44px; } .legs { height: 40px; margin-top: -28px; } .grid { gap: 22px; } }
@@ -233,6 +256,28 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     </div>
   </form>
 </div>
+<div class="sheet" id="hsheet" role="dialog" aria-modal="true" aria-labelledby="h-title" hidden>
+  <div class="hist">
+    <div class="top">
+      <div><h2 id="h-title"></h2><div class="ctx" id="h-ctx"></div></div>
+      <button class="btn small" type="button" id="h-close">Cerrar</button>
+    </div>
+    <div class="seg" id="h-seg" role="group" aria-label="Qué mostrar">
+      <button type="button" data-v="lote">Este lote</button><button type="button" data-v="todo">Todo</button>
+    </div>
+    <div class="progress" id="h-prog" hidden><i></i></div>
+    <div class="reject" id="h-err" role="alert" hidden></div>
+    <div id="h-chart"></div>
+    <div class="leg" id="h-leg" hidden>
+      <span><i style="border-color:var(--press)"></i>Presión</span>
+      <span><i style="border-color:var(--cold)"></i>Temperatura</span>
+      <span><i style="border-color:var(--marca-2);border-top-style:dotted"></i>Purga de cono</span>
+      <span><i style="border-color:var(--marca-4);border-top-style:dashed"></i>Abrir lote / vaciado</span>
+    </div>
+    <h3>Movimientos y observaciones</h3>
+    <ul class="hlist" id="h-list"></ul>
+  </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -240,7 +285,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   "use strict";
   // ====== CONFIG: URL /exec de la web app de Apps Script ======
   var API = 'https://script.google.com/macros/s/AKfycbz2IRRaOMZPAO7pp3EXBoNtib0kjk3rbp5Z9pYurAR-nKpoOnc3jil5k8KqpVSNbvwUwA/exec';
-  var VERSION_PAGINA = 'V2';
+  var VERSION_PAGINA = 'V2.2';
   var FMS = ['FM01', 'FM02', 'FM03', 'FM04', 'FM05', 'FM06'];
   var STALE_H = 24;            // lectura vieja: más de 24 h
   var SNAP_OLD_MIN = 10;       // foto de estados vieja: más de 10 min
@@ -371,6 +416,11 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
 
       tank.appendChild(el('div', 'cone')); tank.appendChild(el('div', 'cone-edge'));
       var legs = el('div', 'legs'); legs.appendChild(el('div', 'valve')); tank.appendChild(legs);
+      if (s) {
+        tank.setAttribute('role', 'button'); tank.tabIndex = 0; tank.setAttribute('aria-label', 'Ver historial de ' + fm);
+        tank.addEventListener('click', function () { abrirHist(fm, s); });
+        tank.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirHist(fm, s); } });
+      }
       c.appendChild(tank); c.appendChild(el('div', 'floor'));
 
       var pu = el('div', 'purge');
@@ -382,6 +432,8 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       btn('primary', 'Lectura', 'lectura');
       btn('', 'Purga', 'purga');
       btn('small', con ? 'Vaciar' : 'Abrir lote', con ? 'vaciar' : 'lote');
+      var hb = el('button', 'btn small', 'Historial'); hb.type = 'button'; hb.disabled = !s;
+      hb.addEventListener('click', function () { abrirHist(fm, s); }); a.appendChild(hb);
       c.appendChild(a);
       g.appendChild(c);
     });
@@ -422,10 +474,116 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   }
   function pedirClave() { abrir('', 'clave', null); }
 
+  // ---------- historial ----------
+  var hist = null, histPide = 0;
+  var ACCION = { 'LECTURA': 'Lectura', 'PURGA DE CONO': 'Purga de cono', 'LOTE': 'Abrir lote', 'VACIADO': 'Vaciado' };
+  function esNum(v) { return typeof v === 'number' && isFinite(v); }
+  function abrirHist(fm, s) {
+    if (form) return;
+    var con = s && s.estado === 'CON LOTE';
+    hist = { fm: fm, s: s, movs: null, vista: con ? 'lote' : 'todo', pide: ++histPide };
+    $('h-title').textContent = 'Historial · ' + fm;
+    $('h-ctx').textContent = con ? s.lote + ' · ' + s.producto + (s.desde ? ' · desde ' + fmtWhen(s.desde) : '') : 'Vacío ahora';
+    $('h-seg').querySelector('[data-v=lote]').disabled = !con;
+    $('h-err').hidden = true; $('h-prog').hidden = false;
+    pintarHist();
+    $('scrim').hidden = false; $('hsheet').hidden = false; $('hsheet').scrollTop = 0;
+    setTimeout(function () { $('h-close').focus(); }, 30);
+    var mio = hist.pide;
+    api('historial', { fm: fm, n: 200 }).then(function (r) {
+      if (!hist || hist.pide !== mio) return;
+      if (r && r.clave) { cerrarHist(); pedirClave(); return; }
+      if (!r || !r.ok) throw new Error((r && r.motivo) || 'Respuesta sin datos');
+      hist.movs = r.movimientos || [];
+      pintarHist();
+    }).catch(function () {
+      if (!hist || hist.pide !== mio) return;
+      $('h-err').textContent = navigator.onLine === false ? 'Sin conexión: el historial se lee del servidor. Vuelve a abrirlo con señal.' : 'No se pudo leer el historial. Vuelve a abrirlo en un momento.';
+      $('h-err').hidden = false;
+    }).then(function () { if (hist && hist.pide === mio) $('h-prog').hidden = true; });
+  }
+  function cerrarHist() { hist = null; $('hsheet').hidden = true; if (!form) $('scrim').hidden = true; }
+  $('h-close').addEventListener('click', cerrarHist);
+  Array.prototype.forEach.call($('h-seg').querySelectorAll('button'), function (b) {
+    b.addEventListener('click', function () { if (hist && !b.disabled) { hist.vista = b.getAttribute('data-v'); pintarHist(); } });
+  });
+  function pintarHist() {
+    Array.prototype.forEach.call($('h-seg').querySelectorAll('button'), function (b) { b.setAttribute('aria-pressed', String(!!hist && b.getAttribute('data-v') === hist.vista)); });
+    var ch = $('h-chart'), ul = $('h-list'); ch.textContent = ''; ul.textContent = ''; $('h-leg').hidden = true;
+    if (!hist || !hist.movs) return;
+    var s = hist.s, lista = hist.movs.filter(function (m) { return parseStamp(m.fecha); });
+    if (hist.vista === 'lote' && s) lista = lista.filter(function (m) { return m.lote === s.lote; });
+    lista.sort(function (a, b) { return a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0; });
+    var g = grafica(lista.slice().reverse());
+    ch.appendChild(g); $('h-leg').hidden = g.tagName.toLowerCase() !== 'svg';
+    if (!lista.length) ul.appendChild(el('li', 'hempty', hist.vista === 'lote' ? 'Sin movimientos en este lote.' : 'Sin movimientos registrados.'));
+    lista.forEach(function (m) {
+      var li = el('li');
+      li.appendChild(el('div', 'w', fmtWhen(m.fecha)));
+      li.appendChild(el('div', 'a', ACCION[m.accion] || m.accion));
+      var v = [];
+      if (esNum(m.presion)) v.push(f1(m.presion) + ' psi');
+      if (esNum(m.temperatura)) v.push(f1(m.temperatura) + ' °C');
+      if (m.accion !== 'LECTURA' && m.lote && (hist.vista === 'todo' || m.accion === 'LOTE')) v.push(m.lote);
+      li.appendChild(el('div', 'v', v.join(' · ')));
+      if (m.nota) li.appendChild(el('div', 'n', m.nota));
+      if (m.usuario) li.appendChild(el('div', 'u', 'Registró: ' + m.usuario));
+      ul.appendChild(li);
+    });
+  }
+  // Dos curvas apiladas con el mismo eje de tiempo: presión arriba, temperatura abajo.
+  function grafica(movs) {
+    var serie = function (k) { return movs.filter(function (m) { return m.accion === 'LECTURA' && esNum(m[k]); }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), v: m[k], f: m.fecha }; }); };
+    var P = serie('presion'), T = serie('temperatura');
+    if (!P.length && !T.length) return el('div', 'hempty', 'Todavía no hay lecturas para dibujar curvas.');
+    var ev = movs.filter(function (m) { return m.accion !== 'LECTURA'; }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), a: m.accion, f: m.fecha }; });
+    var ts = P.concat(T).map(function (x) { return x.t; });
+    var t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
+    ev = ev.filter(function (e) { return e.t >= t0 - 864e5 * 3 && e.t <= t1 + 864e5 * 3; });
+    ev.forEach(function (e) { t0 = Math.min(t0, e.t); t1 = Math.max(t1, e.t); });
+    if (t1 - t0 < 36e5 * 6) { var mid = (t0 + t1) / 2; t0 = mid - 36e5 * 3; t1 = mid + 36e5 * 3; }
+    var W = 340, L = 34, R = 12, PH = 82, Y1 = 22, Y2 = 136, H = 244;
+    var x = function (t) { return L + (t - t0) / (t1 - t0) * (W - L - R); };
+    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'chart', role: 'img', 'aria-label': 'Curvas de presión y temperatura' });
+    function panel(pts, y0, titulo, color, desdeCero) {
+      svg('text', { x: L, y: y0 - 8, 'class': 'ttl' }, root).textContent = titulo;
+      var vs = pts.map(function (p) { return p.v; });
+      var lo = vs.length ? Math.min.apply(null, vs) : 0, hi = vs.length ? Math.max.apply(null, vs) : 1;
+      if (desdeCero) lo = 0;
+      if (hi - lo < 2) { var c = (hi + lo) / 2; lo = desdeCero ? 0 : c - 1; hi = desdeCero ? Math.max(2, hi) : c + 1; }
+      var padv = (hi - lo) * .12; hi += padv; if (!desdeCero) lo -= padv;
+      var y = function (v) { return y0 + PH - (v - lo) / (hi - lo) * PH; };
+      [lo, (lo + hi) / 2, hi].forEach(function (v) {
+        svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), style: 'stroke:var(--line);stroke-width:1' }, root);
+        svg('text', { x: L - 4, y: y(v) + 3, 'text-anchor': 'end' }, root).textContent = Math.abs(hi - lo) < 10 ? f1(v) : String(Math.round(v));
+      });
+      if (!pts.length) { svg('text', { x: (L + W - R) / 2, y: y0 + PH / 2 + 3, 'text-anchor': 'middle' }, root).textContent = 'sin lecturas'; return; }
+      if (pts.length > 1) svg('polyline', { points: pts.map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' '), style: 'fill:none;stroke:' + color + ';stroke-width:2;stroke-linejoin:round' }, root);
+      pts.forEach(function (p) {
+        var c = svg('circle', { cx: x(p.t).toFixed(1), cy: y(p.v).toFixed(1), r: 3.2, style: 'fill:var(--surface);stroke:' + color + ';stroke-width:2' }, root);
+        svg('title', {}, c).textContent = fmtWhen(p.f) + ' · ' + f1(p.v);
+      });
+    }
+    ev.forEach(function (e) {
+      var purga = e.a === 'PURGA DE CONO';
+      var ln = svg('line', { x1: x(e.t), x2: x(e.t), y1: Y1 - 4, y2: Y2 + PH, style: 'stroke:' + (purga ? 'var(--marca-2)' : 'var(--marca-4)') + ';stroke-width:1.5;stroke-dasharray:' + (purga ? '1 3' : '5 3') }, root);
+      svg('title', {}, ln).textContent = fmtWhen(e.f) + ' · ' + (ACCION[e.a] || e.a);
+    });
+    panel(P, Y1, 'Presión · psi', 'var(--press)', true);
+    panel(T, Y2, 'Temperatura · °C', 'var(--cold)', false);
+    var dias = (t1 - t0) / 864e5;
+    [0, .5, 1].forEach(function (k, i) {
+      var t = t0 + (t1 - t0) * k, d = new Date(t);
+      var txt = pad(d.getDate()) + '-' + pad(d.getMonth() + 1) + (dias < 2 ? ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) : '');
+      svg('text', { x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === 2 ? 'end' : 'middle' }, root).textContent = txt;
+    });
+    return root;
+  }
+
   $('form').addEventListener('input', function () { if (form) form.sucio = true; });
   $('f-cancel').addEventListener('click', function () { cerrar(false); });
-  $('scrim').addEventListener('click', function () { cerrar(false); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && form) cerrar(false); });
+  $('scrim').addEventListener('click', function () { if (hist) cerrarHist(); else cerrar(false); });
+  document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; if (hist) cerrarHist(); else if (form) cerrar(false); });
   window.addEventListener('beforeunload', function (e) { if (form && (form.sucio || enviando)) { e.preventDefault(); e.returnValue = ''; } });
 
   function datosDelForm() {

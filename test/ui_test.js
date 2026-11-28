@@ -41,6 +41,17 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   ok((await pg.locator('section[aria-label=FM02] .val.p .num').textContent()).startsWith('12.5'), 'presión 12.5 en FM02');
   ok(!(await pg.locator('section[aria-label=FM02] .chip.warn').count()), 'FM02 deja de estar sin confirmar');
 
+  // historial de FM02: botón Historial, curvas y lista
+  await pg.locator('section[aria-label=FM02] >> button:text-is("Historial")').click();
+  await pg.waitForSelector('#h-list li:not(.hempty)');
+  const h2 = await pg.textContent('#h-list');
+  ok(h2.includes('12.5 psi') && h2.includes('0.5 °C') && h2.includes('Registró: Prueba'), 'historial FM02 con la lectura y quién');
+  ok((await pg.locator('#h-chart svg circle').count()) === 2 && await pg.isVisible('#h-leg'), 'curvas con un punto de presión y uno de temperatura');
+  ok((await pg.getAttribute('#h-seg [data-v=lote]', 'aria-pressed')) === 'true', 'abre en Este lote');
+  await pg.click('#h-close');
+  await pg.waitForSelector('#hsheet', { state: 'hidden' });
+  ok(await pg.isHidden('#scrim'), 'Cerrar quita el historial');
+
   // lectura en FM03 vacío: rechazo forzable
   await pg.locator('section[aria-label=FM03] >> button:text-is("Lectura")').click();
   await pg.fill('#f-temp', '18');
@@ -52,6 +63,14 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   await pg.waitForSelector('#sheet', { state: 'hidden' });
   const movs = await (await pg.request.get('http://localhost:8765/__movs')).json();
   ok(movs.some(m => String(m[7]).includes('[LECTURA con FM03 figurando VACIO]')), 'excepción queda con nota entre corchetes');
+
+  // historial tocando el tanque de FM03 (vacío): observación visible, solo vista Todo
+  await pg.locator('section[aria-label=FM03] .tank').click();
+  await pg.waitForSelector('#h-list .n');
+  ok((await pg.textContent('#h-list .n')).includes('figurando VACIO'), 'tocar el tanque abre el historial con la observación');
+  ok(await pg.isDisabled('#h-seg [data-v=lote]'), 'FM vacío: sin vista Este lote');
+  await pg.keyboard.press('Escape');
+  await pg.waitForSelector('#hsheet', { state: 'hidden' });
 
   // cancelar con datos escritos pide confirmar y no guarda
   const antes = movs.length;
