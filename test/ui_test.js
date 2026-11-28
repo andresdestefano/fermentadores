@@ -20,6 +20,16 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   await pg.goto('http://localhost:8765/');
   await pg.waitForSelector('text=L2630301');
   ok((await pg.locator('.card').count()) === 6, 'seis tarjetas');
+
+  // ícono de pantalla de inicio y manifest
+  const base = 'http://localhost:8765/';
+  const touch = await pg.getAttribute('link[rel=apple-touch-icon]', 'href');
+  const tamPng = async u => { const r = await pg.request.get(base + u); const buf = await r.body(); return r.ok() && buf.readUInt32BE(16) + 'x' + buf.readUInt32BE(20); };
+  ok((await tamPng(touch)) === '180x180', 'apple-touch-icon de 180x180');
+  const man = await (await pg.request.get(base + await pg.getAttribute('link[rel=manifest]', 'href'))).json();
+  const tams = [];
+  for (const i of man.icons) tams.push(await tamPng(i.src) === i.sizes);
+  ok(man.short_name === 'Fermentadores' && tams.length === 2 && tams.every(Boolean), 'manifest con íconos 192 y 512 que existen');
   ok(await pg.locator('text=Sin confirmar').first().isVisible(), 'datos heredados marcados sin confirmar');
 
   // lectura FM02
