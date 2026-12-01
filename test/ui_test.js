@@ -21,6 +21,15 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   await pg.waitForSelector('text=L2630301');
   ok((await pg.locator('.card').count()) === 6, 'seis tarjetas');
 
+  // días desde la inoculación: FM02 inoculado el 2026-10-30 00:00; día 1 a las 24 h
+  const esperado = Math.floor((Date.now() - new Date(2026, 9, 30).getTime()) / 864e5);
+  ok((await pg.locator('section[aria-label=FM02] .dias .dnum').textContent()) === String(esperado), 'FM02 muestra el día ' + esperado + ' desde la inoculación');
+  ok(!(await pg.locator('section[aria-label=FM03] .dias').count()), 'FM vacío sin contador de días');
+  const fuente = require('fs').readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const { diasDesde } = new Function(['parseStamp', 'diasDesde'].map(n => fuente.match(new RegExp('  function ' + n + '\\(.*'))[0]).join('\n') + '\nreturn { diasDesde };')();
+  ok([['2026-11-01 08:00', '2026-11-02 07:59', 0], ['2026-11-01 08:00', '2026-11-02 08:00', 1], ['2026-11-01', '2026-11-04 12:00', 3]]
+     .every(([a, b, n]) => diasDesde(a, new Date(b.replace(' ', 'T')).getTime()) === n), 'cuenta: día 1 a las 24 h exactas');
+
   // ícono de pantalla de inicio y manifest
   const base = 'http://localhost:8765/';
   const touch = await pg.getAttribute('link[rel=apple-touch-icon]', 'href');
@@ -95,12 +104,14 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   ok((await pg.textContent('#toast')).includes('Registro del lote'), 'avisa que guardó el registro del lote');
   await pg.locator('section[aria-label=FM06] >> button:text-is("Abrir lote")').click();
   ok(/^26\d{3}01$/.test(await pg.inputValue('#f-lot')), 'sugiere el lote por la fecha');
+  ok((await pg.textContent('#lbl-when')) === 'Inoculación de la levadura', 'abrir lote pide la hora de inoculación');
   ok((await pg.locator('#f-who option').allTextContents()).join('|').includes('Carolina Castro|Andrés De Stefano|Claude (funcionario IA)'), 'lista cerrada de quién registra');
   await pg.fill('#f-lot', 'x2632-501'); ok((await pg.inputValue('#f-lot')) === '2632501', 'el lote solo acepta números');
   await pg.selectOption('#f-prod', '__otro__'); ok(await pg.isVisible('#f-prod-otro'), 'Otro producto pide el nombre');
   await pg.selectOption('#f-prod', 'Lalemana Helles'); ok(await pg.isHidden('#f-prod-otro'), 'producto de la lista');
   await pg.click('#f-save'); await pg.waitForSelector('#sheet', { state: 'hidden' });
   ok(await pg.locator('section[aria-label=FM06] >> text=L2632501').isVisible(), 'FM06 con lote nuevo');
+  ok((await pg.locator('section[aria-label=FM06] .dias .dnum').textContent()) === '0', 'lote recién inoculado en el día 0');
   const ajeno = await (await pg.request.get('http://localhost:8765/exec?api=purga&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Fulano', id: 'prueba-ajeno' })))).json();
   ok(!ajeno.ok && ajeno.motivo.startsWith('Solo registran'), 'el servidor rechaza a quien no está en la lista');
 

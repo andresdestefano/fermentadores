@@ -109,6 +109,11 @@ a { color: var(--accent); }
 .lot { min-width: 0; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .lot .code { font-family: var(--f-num); font-size: 1rem; font-weight: 600; }
 .lot .prod { color: var(--muted); font-size: .95rem; overflow-wrap: anywhere; line-height: 1.25; }
+.dias { margin-left: auto; flex: none; display: flex; flex-direction: column; align-items: center; min-width: 64px;
+  padding: 4px 8px 6px; border-radius: 8px; background: var(--bg); border-top: 3px solid var(--cerveza, var(--marca-2)); }
+.dias .dlbl { font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.dias .dnum { font-family: var(--f-num); font-size: 2.7rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
+.dias .dsub { font-size: .7rem; color: var(--muted); line-height: 1.1; text-align: center; }
 .beer { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--cerveza, #d9952b);
   border: 1.5px solid rgba(0,0,0,.2); vertical-align: -2px; margin-right: 6px; box-shadow: inset 0 3px 0 rgba(255,255,255,.55); }
 .chip { display: inline-block; font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
@@ -250,7 +255,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       <label for="f-key">Clave de planta<input id="f-key" type="password" autocomplete="current-password"></label>
     </div>
     <div class="row" id="grp-common">
-      <label for="f-when">Fecha y hora<input id="f-when" type="datetime-local"></label>
+      <label for="f-when"><span id="lbl-when">Fecha y hora</span><input id="f-when" type="datetime-local"></label>
       <label for="f-who">Registró<select id="f-who"></select></label>
     </div>
     <label for="f-note" id="lbl-note">Observación (opcional)<textarea id="f-note"></textarea></label>
@@ -292,7 +297,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   "use strict";
   // ====== CONFIG: URL /exec de la web app de Apps Script ======
   var API = 'https://script.google.com/macros/s/AKfycbz2IRRaOMZPAO7pp3EXBoNtib0kjk3rbp5Z9pYurAR-nKpoOnc3jil5k8KqpVSNbvwUwA/exec';
-  var VERSION_PAGINA = 'V2.3';
+  var VERSION_PAGINA = 'V2.4';
   var FMS = ['FM01', 'FM02', 'FM03', 'FM04', 'FM05', 'FM06'];
   // Quienes registran (el servidor V2 rechaza otros nombres) y productos para abrir lote.
   var QUIENES = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
@@ -312,6 +317,8 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   function inputNow() { return stamp(new Date()).replace(' ', 'T'); }
   function parseStamp(s) { var m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(s || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0) : null; }
   function fmtWhen(s) { var d = parseStamp(s); if (!d) return String(s || ''); var t = pad(d.getDate()) + '-' + pad(d.getMonth() + 1) + '-' + d.getFullYear(); return /\d{2}:\d{2}/.test(s) ? t + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) : t; }
+  // Días desde la inoculación (inicio del lote): el día 1 se cumple a las 24 h; antes es el día 0
+  function diasDesde(s, ahora) { var d = parseStamp(s); if (!d) return null; var h = ((ahora || Date.now()) - d.getTime()) / 36e5; return h < 0 ? null : Math.floor(h / 24); }
   function ago(s) { var d = parseStamp(s); if (!d) return ''; var h = (Date.now() - d.getTime()) / 36e5; if (h < 0) return ''; if (h < 1) return 'hace ' + Math.max(1, Math.round(h * 60)) + ' min'; if (h < 48) return 'hace ' + Math.round(h) + ' h'; return 'hace ' + Math.round(h / 24) + ' días'; }
   function isOld(s) { var d = parseStamp(s); return d ? (Date.now() - d.getTime()) / 36e5 > STALE_H : false; }
   function num(v) { if (v === null || v === undefined) return null; var t = String(v).trim().replace(',', '.'); if (!t) return null; var n = Number(t); return isFinite(n) ? n : NaN; }
@@ -429,10 +436,19 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       else if (!con) { lot.appendChild(el('span', 'chip vacio', 'Vacío')); if (s.desde) lot.appendChild(el('div', 'prod', 'desde ' + fmtWhen(s.desde))); }
       else {
         var code = el('div', 'code'); code.appendChild(el('span', 'beer')); code.appendChild(document.createTextNode(s.lote)); lot.appendChild(code);
-        lot.appendChild(el('div', 'prod', s.producto + (s.desde ? ' · desde ' + fmtWhen(s.desde) : '')));
+        lot.appendChild(el('div', 'prod', s.producto + (s.desde ? ' · inoculado ' + fmtWhen(s.desde) : '')));
       }
       if (s && !s.confirmado) { var ch = el('span', 'chip warn', 'Sin confirmar'); ch.title = 'Dato heredado: se confirma con el primer movimiento'; lot.appendChild(ch); }
-      h.appendChild(lot); plate.appendChild(h);
+      h.appendChild(lot);
+      var nd = con ? diasDesde(s.desde) : null;
+      if (nd !== null) {
+        var dd = el('div', 'dias');
+        dd.title = 'Inoculación: ' + fmtWhen(s.desde) + (/\d{2}:\d{2}/.test(s.desde) ? '' : ' (sin hora registrada, se cuenta desde las 00:00)') + '. El día 1 se cumple a las 24 h.';
+        dd.setAttribute('aria-label', 'Día ' + nd + ' desde la inoculación');
+        dd.appendChild(el('span', 'dlbl', 'Día')); dd.appendChild(el('span', 'dnum', String(nd))); dd.appendChild(el('span', 'dsub', 'desde inoculación'));
+        h.appendChild(dd);
+      }
+      plate.appendChild(h);
       var v = el('div', 'vals');
       v.appendChild(valTile('p', 'Presión', 'psi', s && s.presion, s && s.fechaPresion));
       v.appendChild(valTile('t', 'Temperatura', '°C', s && s.temperatura, s && s.fechaTemperatura));
@@ -482,6 +498,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     $('grp-common').hidden = kind === 'clave'; $('lbl-note').hidden = kind === 'clave';
     ['f-pres', 'f-temp', 'f-lot', 'f-prod-otro', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
     $('f-when').value = inputNow();
+    $('lbl-when').textContent = kind === 'lote' ? 'Inoculación de la levadura' : 'Fecha y hora';
     var quien = ls('fmQuien'); $('f-who').value = QUIENES.indexOf(quien) >= 0 ? quien : '';
     if (kind === 'lote') {
       var prods = PRODUCTOS.slice();
@@ -516,7 +533,8 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     var con = s && s.estado === 'CON LOTE';
     hist = { fm: fm, s: s, movs: null, vista: con ? 'lote' : 'todo', pide: ++histPide };
     $('h-title').textContent = 'Historial · ' + fm;
-    $('h-ctx').textContent = con ? s.lote + ' · ' + s.producto + (s.desde ? ' · desde ' + fmtWhen(s.desde) : '') : 'Vacío ahora';
+    var hd = con ? diasDesde(s.desde) : null;
+    $('h-ctx').textContent = con ? s.lote + ' · ' + s.producto + (s.desde ? ' · inoculado ' + fmtWhen(s.desde) : '') + (hd !== null ? ' · día ' + hd : '') : 'Vacío ahora';
     $('h-seg').querySelector('[data-v=lote]').disabled = !con;
     $('h-err').hidden = true; $('h-prog').hidden = false;
     pintarHist();
@@ -678,6 +696,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   function toast(t) { var e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { e.hidden = true; }, 3200); }
 
   $('btn-refresh').addEventListener('click', cargar);
+  setInterval(function () { if (estado && !document.hidden) render(); }, 10 * 60000); // el día cambia aunque no haya datos nuevos
   document.addEventListener('visibilitychange', function () { if (!document.hidden && !form) cargar(); });
   window.addEventListener('online', cargar);
 
