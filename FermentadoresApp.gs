@@ -1,12 +1,12 @@
 /**
- * FermentadoresApp.gs — servidor de la app de fermentadores de Hammurabier (V2).
+ * FermentadoresApp.gs — servidor de la app de fermentadores de Hammurabier (V3).
  *
  * Web app de Apps Script (proyecto aparte) que abre la hoja Bitacora_Fermentadores_2026
  * (SISTEMA DE INOCUIDAD 2026 / 05 - Trazabilidad). Ejecuta como el dueño.
  *
  * API: GET /exec?api=<funcion>&datos=<json>  →  JSON
  *   estado                              → { ok, estado: [fila por FM], servidor }
- *   lectura {fm, fecha, presion, temperatura, usuario, nota, id, forzar}
+ *   lectura {fm, fecha, presion, temperatura, densidad (°P), usuario, nota, id, forzar}
  *   purga   {fm, fecha, usuario, nota, id, forzar}
  *   lote    {fm, fecha, lote, producto, usuario, nota, id, forzar}
  *   vaciar  {fm, fecha, usuario, nota, id, forzar}
@@ -28,7 +28,7 @@
  * bajo LockService; un id repetido se rechaza (reintentar es seguro).
  */
 
-var VERSION = 'V2';
+var VERSION = 'V3';
 var HOJA_ID = '1s8XtSHaJ27FXtrG-vy897btuI73Y5RN66qZWa2aYUJk'; // Bitacora_Fermentadores_2026
 var HOJA_ESTADO = 'Fermentadores';
 var HOJA_MOVS = 'Movimientos';
@@ -37,12 +37,13 @@ var ZONA = 'America/Costa_Rica';
 
 // Columnas de Fermentadores (1 = A)
 var E = { FM: 1, ESTADO: 2, LOTE: 3, PRODUCTO: 4, DESDE: 5, PRESION: 6, F_PRESION: 7,
-          TEMP: 8, F_TEMP: 9, PURGA: 10, ULT_MOV: 11, CONFIRMADO: 12, NOTAS: 13 };
-var E_COLS = 13;
+          TEMP: 8, F_TEMP: 9, PURGA: 10, ULT_MOV: 11, CONFIRMADO: 12, NOTAS: 13, DENS: 14, F_DENS: 15 };
+var E_COLS = 15;
 // Columnas de Movimientos
 var M = { FECHA: 1, FM: 2, ACCION: 3, LOTE: 4, PRODUCTO: 5, PRESION: 6, TEMP: 7,
-          NOTA: 8, USUARIO: 9, ANOTADO: 10, ID: 11 };
-var M_COLS = 11;
+          NOTA: 8, USUARIO: 9, ANOTADO: 10, ID: 11, DENS: 12 };
+var M_COLS = 12;
+var DENS_MIN = -3, DENS_MAX = 35; // grados Plato
 
 var USUARIOS = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
 var CARPETA_LOTES = 'Lotes';                       // hermana de la hoja, en 05 - Trazabilidad
@@ -112,6 +113,8 @@ function leerEstado_() {
       fechaPresion: texto_(r[E.F_PRESION - 1]),
       temperatura: num(r[E.TEMP - 1]),
       fechaTemperatura: texto_(r[E.F_TEMP - 1]),
+      densidad: num(r[E.DENS - 1]),
+      fechaDensidad: texto_(r[E.F_DENS - 1]),
       purga: texto_(r[E.PURGA - 1]),
       ultimoMovimiento: texto_(r[E.ULT_MOV - 1]),
       confirmado: texto_(r[E.CONFIRMADO - 1]) === 'SI',
@@ -137,6 +140,7 @@ function historial_(d) {
     out.push({ fecha: texto_(r[M.FECHA - 1]), accion: texto_(r[M.ACCION - 1]), lote: texto_(r[M.LOTE - 1]),
                presion: r[M.PRESION - 1] === '' ? null : Number(r[M.PRESION - 1]),
                temperatura: r[M.TEMP - 1] === '' ? null : Number(r[M.TEMP - 1]),
+               densidad: r[M.DENS - 1] === '' ? null : Number(r[M.DENS - 1]),
                nota: texto_(r[M.NOTA - 1]), usuario: texto_(r[M.USUARIO - 1]) });
   }
   return out;
@@ -183,7 +187,7 @@ function escribir_(d, accion) {
     var res = accion(d, actual, estado, f.texto, usuario);
     if (!res.ok) return res;
     var mov = res.mov; // [fecha, fm, accion, lote, producto, presion, temp, nota]
-    hoja_(HOJA_MOVS).appendRow(mov.concat([usuario, ahora_(), id]));
+    hoja_(HOJA_MOVS).appendRow(mov.concat([usuario, ahora_(), id, res.densidad === null || res.densidad === undefined ? '' : res.densidad]));
     var fila = hoja_(HOJA_ESTADO).getRange(actual._fila, 1, 1, E_COLS);
     var r = fila.getValues()[0];
     res.cambios(r);
@@ -222,9 +226,10 @@ function nota_(d, extra) {
 // ---------- acciones ----------
 
 function lectura_(d, act, estado, fecha, usuario) {
-  var p = numero_(d.presion), t = numero_(d.temperatura);
-  if (isNaN(p) || isNaN(t)) return rechazo_('Presión y temperatura deben ser números.');
-  if (p === null && t === null) return rechazo_('Anota la presión, la temperatura o las dos.');
+  var p = numero_(d.presion), t = numero_(d.temperatura), g = numero_(d.densidad);
+  if (isNaN(p) || isNaN(t) || isNaN(g)) return rechazo_('Presión, temperatura y densidad deben ser números.');
+  if (p === null && t === null && g === null) return rechazo_('Anota la presión, la temperatura o la densidad.');
+  if (g !== null && (g < DENS_MIN || g > DENS_MAX)) return rechazo_('Densidad fuera de ' + DENS_MIN + ' a ' + DENS_MAX + ' °P: ' + g + '.');
   if (p !== null && (p < 0 || p > 60)) return rechazo_('Presión fuera de 0 a 60 psi: ' + p + '.');
   if (t !== null && (t < -10 || t > 40)) return rechazo_('Temperatura fuera de −10 a 40 °C: ' + t + '.');
   var extra = '';
@@ -239,7 +244,9 @@ function lectura_(d, act, estado, fecha, usuario) {
   return {
     ok: true,
     mov: [fecha, act.fm, 'LECTURA', act.lote, act.producto, p === null ? '' : p, t === null ? '' : t, nota_(d, extra)],
+    densidad: g,
     cambios: function (r) {
+      if (g !== null && fecha >= texto_(r[E.F_DENS - 1])) { r[E.DENS - 1] = g; r[E.F_DENS - 1] = fecha; }
       if (p !== null && fecha >= texto_(r[E.F_PRESION - 1])) { r[E.PRESION - 1] = p; r[E.F_PRESION - 1] = fecha; }
       if (t !== null && fecha >= texto_(r[E.F_TEMP - 1])) { r[E.TEMP - 1] = t; r[E.F_TEMP - 1] = fecha; }
     }
@@ -283,6 +290,7 @@ function lote_(d, act, estado, fecha) {
     cambios: function (r) {
       r[E.ESTADO - 1] = CON_LOTE; r[E.LOTE - 1] = lote; r[E.PRODUCTO - 1] = prod; r[E.DESDE - 1] = fecha;
       r[E.PRESION - 1] = ''; r[E.F_PRESION - 1] = ''; r[E.TEMP - 1] = ''; r[E.F_TEMP - 1] = ''; r[E.PURGA - 1] = '';
+      r[E.DENS - 1] = ''; r[E.F_DENS - 1] = '';
     }
   };
 }
@@ -296,6 +304,7 @@ function vaciar_(d, act, estado, fecha) {
     cambios: function (r) {
       r[E.ESTADO - 1] = VACIO; r[E.LOTE - 1] = ''; r[E.PRODUCTO - 1] = ''; r[E.DESDE - 1] = fecha;
       r[E.PRESION - 1] = ''; r[E.F_PRESION - 1] = ''; r[E.TEMP - 1] = ''; r[E.F_TEMP - 1] = ''; r[E.PURGA - 1] = '';
+      r[E.DENS - 1] = ''; r[E.F_DENS - 1] = '';
     }
   };
 }
@@ -310,7 +319,7 @@ function exportarLote_(fm, lote, producto, fecha) {
     var vals = n > 0 ? h.getRange(2, 1, n, M_COLS).getValues() : [];
     var filas = vals.filter(function (r) { return texto_(r[M.FM - 1]) === fm && texto_(r[M.LOTE - 1]) === lote; })
       .map(function (r) {
-        return [texto_(r[M.FECHA - 1]), texto_(r[M.ACCION - 1]), r[M.PRESION - 1], r[M.TEMP - 1],
+        return [texto_(r[M.FECHA - 1]), texto_(r[M.ACCION - 1]), r[M.PRESION - 1], r[M.TEMP - 1], r[M.DENS - 1],
                 texto_(r[M.NOTA - 1]), texto_(r[M.USUARIO - 1]), texto_(r[M.ANOTADO - 1])];
       });
     filas.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
@@ -318,13 +327,13 @@ function exportarLote_(fm, lote, producto, fecha) {
     var ss = SpreadsheetApp.create(nombre);
     var sh = ss.getSheets()[0];
     sh.setName('Registro');
-    var cab = [['Registro del fermentador por lote', '', '', '', '', '', ''],
-               ['Lote: ' + lote, 'Producto: ' + (producto || ''), 'Fermentador: ' + fm, 'Generado: ' + ahora_(), '', '', ''],
-               ['', '', '', '', '', '', ''],
-               ['Fecha y hora', 'Acción', 'Presión (psi)', 'Temperatura (°C)', 'Observación', 'Registró', 'Anotado el']];
-    sh.getRange(1, 1, cab.length, 7).setValues(cab);
-    if (filas.length) sh.getRange(cab.length + 1, 1, filas.length, 7).setValues(filas);
-    sh.getRange(1, 1).setFontWeight('bold'); sh.getRange(4, 1, 1, 7).setFontWeight('bold');
+    var cab = [['Registro del fermentador por lote', '', '', '', '', '', '', ''],
+               ['Lote: ' + lote, 'Producto: ' + (producto || ''), 'Fermentador: ' + fm, 'Generado: ' + ahora_(), '', '', '', ''],
+               ['', '', '', '', '', '', '', ''],
+               ['Fecha y hora', 'Acción', 'Presión (psi)', 'Temperatura (°C)', 'Densidad (°P)', 'Observación', 'Registró', 'Anotado el']];
+    sh.getRange(1, 1, cab.length, 8).setValues(cab);
+    if (filas.length) sh.getRange(cab.length + 1, 1, filas.length, 8).setValues(filas);
+    sh.getRange(1, 1).setFontWeight('bold'); sh.getRange(4, 1, 1, 8).setFontWeight('bold');
     sh.setFrozenRows(4);
     var carpeta = carpetaDelLote_(lote);
     DriveApp.getFileById(ss.getId()).moveTo(carpeta);
