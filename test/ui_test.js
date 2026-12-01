@@ -43,19 +43,23 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
 
   // lectura FM02
   await pg.locator('section[aria-label=FM02] >> button:text-is("Lectura")').click();
-  await pg.fill('#f-pres', '12,5'); await pg.fill('#f-temp', '0.5'); await pg.selectOption('#f-who', 'Noelia Flores');
+  await pg.fill('#f-pres', '12,5'); await pg.fill('#f-temp', '0.5'); await pg.fill('#f-dens', '3,2'); await pg.selectOption('#f-who', 'Noelia Flores');
   ok((await pg.textContent('#f-save')) === 'Guardar lectura FM02', 'el botón dice el verbo y el FM');
   await pg.click('#f-save');
   await pg.waitForSelector('#sheet', { state: 'hidden' });
   ok((await pg.locator('section[aria-label=FM02] .val.p .num').textContent()).startsWith('12.5'), 'presión 12.5 en FM02');
   ok(!(await pg.locator('section[aria-label=FM02] .chip.warn').count()), 'FM02 deja de estar sin confirmar');
+  ok((await pg.locator('section[aria-label=FM02] .val.d .num').textContent()).startsWith('3.2'), 'densidad 3.2 °P en FM02');
+  ok(!(await pg.locator('section[aria-label=FM03] .val.d').count()), 'FM vacío sin casilla de densidad');
+  const movD = (await (await pg.request.get('http://localhost:8765/__movs')).json()).pop();
+  ok(movD[11] === 3.2 && movD[10] && movD[2] === 'LECTURA', 'la densidad queda en la columna L de Movimientos');
 
   // historial de FM02: botón Historial, curvas y lista
   await pg.locator('section[aria-label=FM02] >> button:text-is("Historial")').click();
   await pg.waitForSelector('#h-list li:not(.hempty)');
   const h2 = await pg.textContent('#h-list');
-  ok(h2.includes('12.5 psi') && h2.includes('0.5 °C') && h2.includes('Registró: Noelia Flores'), 'historial FM02 con la lectura y quién');
-  ok((await pg.locator('#h-chart svg circle').count()) === 2 && await pg.isVisible('#h-leg'), 'curvas con un punto de presión y uno de temperatura');
+  ok(h2.includes('12.5 psi') && h2.includes('0.5 °C') && h2.includes('3.2 °P') && h2.includes('Registró: Noelia Flores'), 'historial FM02 con la lectura, la densidad y quién');
+  ok((await pg.locator('#h-chart svg circle').count()) === 3 && (await pg.textContent('#h-chart')).includes('Densidad · °P') && await pg.isVisible('#h-leg'), 'curvas con un punto de presión, uno de temperatura y uno de densidad');
   ok((await pg.getAttribute('#h-seg [data-v=lote]', 'aria-pressed')) === 'true', 'abre en Este lote');
   await pg.click('#h-close');
   await pg.waitForSelector('#hsheet', { state: 'hidden' });
@@ -99,6 +103,7 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   await pg.click('#f-save'); await pg.waitForSelector('#sheet', { state: 'hidden' });
   ok(await pg.locator('section[aria-label=FM06] >> text=Vacío').isVisible(), 'FM06 queda vacío');
   const regs = await (await pg.request.get('http://localhost:8765/__registros')).json();
+  ok(regs[0].filas[3][4] === 'Densidad (°P)', 'el registro del lote trae la columna de densidad');
   ok(regs.length === 1 && regs[0].carpeta === 'L2629501 - Lalemana' && regs[0].nombre.startsWith('REG-FM_L2629501_FM06_')
      && regs[0].filas.some(f => f && f[1] === 'VACIADO'), 'al vaciar, el registro del lote queda en su carpeta');
   ok((await pg.textContent('#toast')).includes('Registro del lote'), 'avisa que guardó el registro del lote');
@@ -114,6 +119,10 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   ok((await pg.locator('section[aria-label=FM06] .dias .dnum').textContent()) === '0', 'lote recién inoculado en el día 0');
   const ajeno = await (await pg.request.get('http://localhost:8765/exec?api=purga&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Fulano', id: 'prueba-ajeno' })))).json();
   ok(!ajeno.ok && ajeno.motivo.startsWith('Solo registran'), 'el servidor rechaza a quien no está en la lista');
+  const alta = await (await pg.request.get('http://localhost:8765/exec?api=lectura&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Noelia Flores', densidad: 40, id: 'prueba-dens40' })))).json();
+  ok(!alta.ok && alta.motivo.startsWith('Densidad fuera'), 'el servidor rechaza densidad fuera de rango');
+  const est = await (await pg.request.get('http://localhost:8765/exec?api=estado')).json();
+  ok(est.servidor === 'V3' && est.estado.find(x => x.fm === 'FM02').densidad === 3.2, 'estado trae la densidad (servidor V3)');
 
   // sin conexión: muestra la foto guardada con aviso
   await pg.request.get('http://localhost:8765/__down?v=1');

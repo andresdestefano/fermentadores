@@ -22,7 +22,7 @@
   --accent: var(--marca-1); --accent-ink: #fffaf2; --hot: var(--marca-2);
   --steel-1: #fbfcfd; --steel-2: #dfe4ea; --steel-3: #aeb7c2; --steel-4: #7e8996; --steel-edge: #6f7a87;
   --plate: rgba(255, 250, 242, .94); --plate-edge: #c9bfae;
-  --cold: #1f6fb2; --press: #a24a12; --warn: #a4580b; --warn-bg: #fbecd8; --bad: #b3261e; --bad-bg: #fdecea; --chip: #ece4d6;
+  --cold: #1f6fb2; --press: #a24a12; --dens: #6a4c9c; --warn: #a4580b; --warn-bg: #fbecd8; --bad: #b3261e; --bad-bg: #fdecea; --chip: #ece4d6;
   --shadow: 0 10px 24px -14px rgba(28, 42, 74, .45);
   --f-ui: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
   --f-tit: "Bricolage Grotesque", "Barlow Semi Condensed", system-ui, sans-serif;
@@ -35,7 +35,7 @@
     --accent: var(--marca-3); --accent-ink: #1c2a4a;
     --steel-1: #4f5b6b; --steel-2: #3b4555; --steel-3: #2c3442; --steel-4: #20262f; --steel-edge: #5f6b7b;
     --plate: rgba(22, 31, 54, .94); --plate-edge: #3a4870;
-    --cold: #7cc0f2; --press: #f2a46a; --warn: #f0a85a; --warn-bg: #3a2a18; --bad: #ff8a80; --bad-bg: #3a1d1b; --chip: #26324f;
+    --cold: #7cc0f2; --press: #f2a46a; --dens: #c3a6f0; --warn: #f0a85a; --warn-bg: #3a2a18; --bad: #ff8a80; --bad-bg: #3a1d1b; --chip: #26324f;
     --shadow: 0 10px 24px -14px rgba(0, 0, 0, .8); color-scheme: dark;
   }
 }
@@ -125,7 +125,8 @@ a { color: var(--accent); }
 .val .lbl { font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .val .num { font-family: var(--f-num); font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .val .num small { font-size: .85rem; font-weight: 400; color: var(--muted); margin-left: 3px; }
-.val.p .num { color: var(--press); } .val.t .num { color: var(--cold); }
+.val.p .num { color: var(--press); } .val.t .num { color: var(--cold); } .val.d .num { color: var(--dens); }
+.val.d { grid-column: 1 / -1; }
 .card.tibio .val.t .num { color: var(--press); }
 .val .when { font-family: var(--f-num); font-size: .74rem; color: var(--muted); }
 .val .when.old { color: var(--warn); font-weight: 600; }
@@ -226,7 +227,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     <div>
       <div class="brand">El Viaje · Hammurabier</div>
       <h1>Sala de fermentación</h1>
-      <div class="sub">Presión, temperatura y purgas de cono de FM01 a FM06</div>
+      <div class="sub">Presión, temperatura, densidad y purgas de cono de FM01 a FM06</div>
     </div>
     <button class="btn" id="btn-refresh" type="button">Actualizar</button>
   </div>
@@ -245,6 +246,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     <div id="grp-read" class="row">
       <label for="f-pres">Presión (psi)<input id="f-pres" inputmode="decimal" autocomplete="off" placeholder="ej. 12.5"></label>
       <label for="f-temp">Temperatura (°C)<input id="f-temp" inputmode="decimal" autocomplete="off" placeholder="ej. 0.5"></label>
+      <label for="f-dens">Densidad (°P)<input id="f-dens" inputmode="decimal" autocomplete="off" placeholder="ej. 2.8"></label>
     </div>
     <div id="grp-lot" class="row">
       <label for="f-lot">Lote<span class="lotin"><b>L</b><input id="f-lot" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="2632301"></span></label>
@@ -283,6 +285,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     <div class="leg" id="h-leg" hidden>
       <span><i style="border-color:var(--press)"></i>Presión</span>
       <span><i style="border-color:var(--cold)"></i>Temperatura</span>
+      <span><i style="border-color:var(--dens)"></i>Densidad</span>
       <span><i style="border-color:var(--marca-2);border-top-style:dotted"></i>Purga de cono</span>
       <span><i style="border-color:var(--marca-4);border-top-style:dashed"></i>Abrir lote / vaciado</span>
     </div>
@@ -297,7 +300,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   "use strict";
   // ====== CONFIG: URL /exec de la web app de Apps Script ======
   var API = 'https://script.google.com/macros/s/AKfycbz2IRRaOMZPAO7pp3EXBoNtib0kjk3rbp5Z9pYurAR-nKpoOnc3jil5k8KqpVSNbvwUwA/exec';
-  var VERSION_PAGINA = 'V2.4';
+  var VERSION_PAGINA = 'V2.5';
   var FMS = ['FM01', 'FM02', 'FM03', 'FM04', 'FM05', 'FM06'];
   // Quienes registran (el servidor V2 rechaza otros nombres) y productos para abrir lote.
   var QUIENES = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
@@ -452,6 +455,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       var v = el('div', 'vals');
       v.appendChild(valTile('p', 'Presión', 'psi', s && s.presion, s && s.fechaPresion));
       v.appendChild(valTile('t', 'Temperatura', '°C', s && s.temperatura, s && s.fechaTemperatura));
+      if (con) v.appendChild(valTile('d', 'Densidad', '°P', s && s.densidad, s && s.fechaDensidad));
       plate.appendChild(v);
       body.appendChild(plate); tank.appendChild(body);
 
@@ -496,7 +500,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     $('grp-lot').hidden = kind !== 'lote';
     $('grp-key').hidden = kind !== 'clave';
     $('grp-common').hidden = kind === 'clave'; $('lbl-note').hidden = kind === 'clave';
-    ['f-pres', 'f-temp', 'f-lot', 'f-prod-otro', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
+    ['f-pres', 'f-temp', 'f-dens', 'f-lot', 'f-prod-otro', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
     $('f-when').value = inputNow();
     $('lbl-when').textContent = kind === 'lote' ? 'Inoculación de la levadura' : 'Fecha y hora';
     var quien = ls('fmQuien'); $('f-who').value = QUIENES.indexOf(quien) >= 0 ? quien : '';
@@ -575,6 +579,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       var v = [];
       if (esNum(m.presion)) v.push(f1(m.presion) + ' psi');
       if (esNum(m.temperatura)) v.push(f1(m.temperatura) + ' °C');
+      if (esNum(m.densidad)) v.push(f1(m.densidad) + ' °P');
       if (m.accion !== 'LECTURA' && m.lote && (hist.vista === 'todo' || m.accion === 'LOTE')) v.push(m.lote);
       li.appendChild(el('div', 'v', v.join(' · ')));
       if (m.nota) li.appendChild(el('div', 'n', m.nota));
@@ -582,20 +587,20 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       ul.appendChild(li);
     });
   }
-  // Dos curvas apiladas con el mismo eje de tiempo: presión arriba, temperatura abajo.
+  // Tres curvas apiladas con el mismo eje de tiempo: presión, temperatura y densidad.
   function grafica(movs) {
     var serie = function (k) { return movs.filter(function (m) { return m.accion === 'LECTURA' && esNum(m[k]); }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), v: m[k], f: m.fecha }; }); };
-    var P = serie('presion'), T = serie('temperatura');
-    if (!P.length && !T.length) return el('div', 'hempty', 'Todavía no hay lecturas para dibujar curvas.');
+    var P = serie('presion'), T = serie('temperatura'), G = serie('densidad');
+    if (!P.length && !T.length && !G.length) return el('div', 'hempty', 'Todavía no hay lecturas para dibujar curvas.');
     var ev = movs.filter(function (m) { return m.accion === 'PURGA DE CONO' || m.accion === 'LOTE' || m.accion === 'VACIADO'; }).map(function (m) { return { t: parseStamp(m.fecha).getTime(), a: m.accion, f: m.fecha }; });
-    var ts = P.concat(T).map(function (x) { return x.t; });
+    var ts = P.concat(T, G).map(function (x) { return x.t; });
     var t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
     ev = ev.filter(function (e) { return e.t >= t0 - 864e5 * 3 && e.t <= t1 + 864e5 * 3; });
     ev.forEach(function (e) { t0 = Math.min(t0, e.t); t1 = Math.max(t1, e.t); });
     if (t1 - t0 < 36e5 * 6) { var mid = (t0 + t1) / 2; t0 = mid - 36e5 * 3; t1 = mid + 36e5 * 3; }
-    var W = 340, L = 34, R = 12, PH = 82, Y1 = 22, Y2 = 136, H = 244;
+    var W = 340, L = 34, R = 12, PH = 82, Y1 = 22, Y2 = 136, Y3 = 250, H = 358;
     var x = function (t) { return L + (t - t0) / (t1 - t0) * (W - L - R); };
-    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'chart', role: 'img', 'aria-label': 'Curvas de presión y temperatura' });
+    var root = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'chart', role: 'img', 'aria-label': 'Curvas de presión, temperatura y densidad' });
     function panel(pts, y0, titulo, color, desdeCero) {
       svg('text', { x: L, y: y0 - 8, 'class': 'ttl' }, root).textContent = titulo;
       var vs = pts.map(function (p) { return p.v; });
@@ -617,11 +622,12 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     }
     ev.forEach(function (e) {
       var purga = e.a === 'PURGA DE CONO';
-      var ln = svg('line', { x1: x(e.t), x2: x(e.t), y1: Y1 - 4, y2: Y2 + PH, style: 'stroke:' + (purga ? 'var(--marca-2)' : 'var(--marca-4)') + ';stroke-width:1.5;stroke-dasharray:' + (purga ? '1 3' : '5 3') }, root);
+      var ln = svg('line', { x1: x(e.t), x2: x(e.t), y1: Y1 - 4, y2: Y3 + PH, style: 'stroke:' + (purga ? 'var(--marca-2)' : 'var(--marca-4)') + ';stroke-width:1.5;stroke-dasharray:' + (purga ? '1 3' : '5 3') }, root);
       svg('title', {}, ln).textContent = fmtWhen(e.f) + ' · ' + (ACCION[e.a] || e.a);
     });
     panel(P, Y1, 'Presión · psi', 'var(--press)', true);
     panel(T, Y2, 'Temperatura · °C', 'var(--cold)', false);
+    panel(G, Y3, 'Densidad · °P', 'var(--dens)', false);
     var dias = (t1 - t0) / 864e5;
     [0, .5, 1].forEach(function (k, i) {
       var t = t0 + (t1 - t0) * k, d = new Date(t);
@@ -650,10 +656,11 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     var who = $('f-who').value; if (!who) return { err: 'Elige quién registra.' };
     var o = { fm: form.fm, fecha: stamp(d), usuario: who, nota: $('f-note').value.trim(), id: form.id };
     if (k === 'lectura') {
-      var p = num($('f-pres').value), t = num($('f-temp').value);
-      if (isNaN(p) || isNaN(t)) return { err: 'Presión y temperatura deben ser números.' };
-      if (p === null && t === null) return { err: 'Anota la presión, la temperatura o las dos.' };
-      o.presion = p; o.temperatura = t;
+      var p = num($('f-pres').value), t = num($('f-temp').value), g = num($('f-dens').value);
+      if (isNaN(p) || isNaN(t) || isNaN(g)) return { err: 'Presión, temperatura y densidad deben ser números.' };
+      if (p === null && t === null && g === null) return { err: 'Anota la presión, la temperatura o la densidad.' };
+      if (g !== null && (g < -3 || g > 35)) return { err: 'Densidad fuera de −3 a 35 °P.' };
+      o.presion = p; o.temperatura = t; o.densidad = g;
     } else if (k === 'lote') {
       var dig = $('f-lot').value.replace(/\D/g, '');
       o.lote = 'L' + dig;
