@@ -53,6 +53,7 @@ const ctx = {
   DriveApp: { getFileById: id => ({ getParents: () => iter([traz]),
     moveTo: f => registros.push({ nombre: archivos[id].nombre, carpeta: f.getName(), filas: archivos[id].celdas }) }),
     getRootFolder: () => traz },
+  CacheService: { getScriptCache: () => ({ get: () => null, put: () => {} }) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k === 'CLAVE' && CLAVE) ? CLAVE : null }) },
   Utilities: { formatDate: d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` },
@@ -61,6 +62,15 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'FermentadoresApp.gs'), 'utf8'), ctx);
+// Control de lotes simulado (REG-TZ-001): coincide con la hoja inicial; /__control?add=<json> agrega filas.
+const control = [
+  { lote: 'L2632301', fecha: '2026-11-19', estilo: 'American IPA', marca: 'CRBF', nombre: 'Tortuguero', fermentador: 'FV1', estatus: 'En fermentación' },
+  { lote: 'L2630301', fecha: '2026-10-30', estilo: 'Brut IPA', marca: 'El Viaje', nombre: 'Rosa Brutal', fermentador: 'FV2', estatus: 'En fermentación' },
+  { lote: 'L2628702', fecha: '2026-10-14', estilo: 'Bebida Funcional', marca: 'Harmony', nombre: 'Reishi Root Elixir', fermentador: 'FV3', estatus: 'Envasado' },
+  { lote: 'L2629601', fecha: '2026-10-23', estilo: 'Japanese Rice Lager', marca: 'El Viaje', nombre: 'Hadouken', fermentador: 'FV4', estatus: 'En fermentación' },
+  { lote: 'L2628201', fecha: '2026-10-09', estilo: 'Session IPA', marca: 'Soberanos', nombre: 'Session IPA', fermentador: 'FV5', estatus: 'En fermentación' },
+  { lote: 'L2629501', fecha: '2026-10-22', estilo: 'Helles Lager', marca: 'El Viaje', nombre: 'Lalemana', fermentador: 'FV6', estatus: 'En fermentación' }];
+ctx.leerControl_ = () => { if (globalThis.__ctlRoto) throw new Error('archivo roto'); return control; };
 module.exports = { ctx, sheets };
 
 if (require.main === module) {
@@ -74,6 +84,12 @@ if (require.main === module) {
       res.end(out.text); return;
     }
     if (u.pathname === '/__down') { globalThis.__down = u.searchParams.get('v') === '1'; res.end('ok'); return; }
+    if (u.pathname === '/__control') {
+      if (u.searchParams.get('add')) control.push(JSON.parse(u.searchParams.get('add')));
+      if (u.searchParams.get('set')) { const x = JSON.parse(u.searchParams.get('set')); Object.assign(control.find(c => c.lote === x.lote), x); }
+      if (u.searchParams.get('roto')) globalThis.__ctlRoto = u.searchParams.get('roto') === '1';
+      res.end('ok'); return;
+    }
     if (u.pathname === '/__registros') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(registros)); return; }
     if (u.pathname === '/__movs') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(sheets.Movimientos.data)); return; }
     const TIPOS = { '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
