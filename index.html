@@ -265,7 +265,6 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     <div class="progress" id="f-prog" hidden><i></i></div>
     <div class="formbtns">
       <button class="btn" type="button" id="f-cancel">Cancelar</button>
-      <button class="btn danger" type="button" id="f-force" hidden>Guardar igual</button>
       <button class="btn primary" type="submit" id="f-save"></button>
     </div>
   </form>
@@ -300,7 +299,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   "use strict";
   // ====== CONFIG: URL /exec de la web app de Apps Script ======
   var API = 'https://script.google.com/macros/s/AKfycbz2IRRaOMZPAO7pp3EXBoNtib0kjk3rbp5Z9pYurAR-nKpoOnc3jil5k8KqpVSNbvwUwA/exec';
-  var VERSION_PAGINA = 'V2.5';
+  var VERSION_PAGINA = 'V2.6';
   var FMS = ['FM01', 'FM02', 'FM03', 'FM04', 'FM05', 'FM06'];
   // Quienes registran (el servidor V2 rechaza otros nombres) y productos para abrir lote.
   var QUIENES = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
@@ -516,8 +515,8 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     $('scrim').hidden = false; $('sheet').hidden = false;
     setTimeout(function () { var f = { lectura: 'f-pres', lote: 'f-prod', clave: 'f-key' }[kind] || 'f-who'; $(f).focus(); }, 30);
   }
-  function limpiarError() { $('f-err').hidden = true; $('f-err').textContent = ''; $('f-force').hidden = true; }
-  function error(t, forzable) { $('f-err').textContent = t; $('f-err').hidden = false; $('f-force').hidden = !forzable; }
+  function limpiarError() { $('f-err').hidden = true; $('f-err').textContent = ''; }
+  function error(t) { $('f-err').textContent = t; $('f-err').hidden = false; }
   function cerrar(forzado) {
     if (enviando) return;
     if (!forzado && form && form.sucio) {
@@ -645,7 +644,6 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   $('f-cancel').addEventListener('click', function () { cerrar(false); });
   $('scrim').addEventListener('click', function () { if (hist) cerrarHist(); else cerrar(false); });
   document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; if (hist) cerrarHist(); else if (form) cerrar(false); });
-  window.addEventListener('beforeunload', function (e) { if (form && (form.sucio || enviando)) { e.preventDefault(); e.returnValue = ''; } });
 
   function datosDelForm() {
     var k = form.kind;
@@ -671,36 +669,41 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     return { datos: o };
   }
 
-  function enviar(forzar) {
+  // «FM04 figura vacío. ¿Guardar la lectura igual?» → «FM04 figura vacío.»
+  function aviso(m) { return String(m || '').replace(/\s*¿[^¿]*\?\s*$/, '').trim(); }
+  function enviar() {
     if (!form || enviando) return;
     limpiarError();
     var r = datosDelForm();
-    if (r.err) { error(r.err, false); return; }
+    if (r.err) { error(r.err); return; }
     if (form.kind === 'clave') { ls('fmClave', r.clave); cerrar(true); cargar(); return; }
     ls('fmQuien', r.datos.usuario);
-    if (forzar) r.datos.forzar = true;
-    enviando = true; $('f-save').disabled = true; $('f-force').disabled = true; $('f-cancel').disabled = true; $('f-prog').hidden = false;
-    var kind = form.kind, fm = form.fm;
+    enviando = true; $('f-save').disabled = true; $('f-cancel').disabled = true; $('f-prog').hidden = false;
+    var kind = form.kind, fm = form.fm, nota = '';
     api(kind, r.datos).then(function (res) {
+      // Excepción que el servidor deja pasar con forzar (FM vacío, fecha anterior al lote, lote sobre lote,
+      // lote en otro FM): se guarda sin preguntar y el servidor la anota entre corchetes en la nota.
+      if (res && !res.ok && res.forzable) { nota = aviso(res.motivo); r.datos.forzar = true; return api(kind, r.datos); }
+      return res;
+    }).then(function (res) {
       if (res && res.clave) { enviando = false; cerrar(true); pedirClave(); return; }
       if (res && res.ok) {
         enviando = false; cerrar(true);
         aplicar(res.estado, Date.now()); marcarFrescura();
         if (res.registro && !res.registro.ok) banner('bad', 'Se guardó, pero el registro del lote no se pudo crear en su carpeta: ' + (res.registro.motivo || 'sin detalle') + '. Avisa a Andrés.');
-        toast((res.repetido ? 'Ya estaba guardado: ' : 'Guardado: ') + TXT[kind].t.toLowerCase() + ' ' + fm + (res.registro && res.registro.ok ? '. Registro del lote en su carpeta' : ''));
+        toast((res.repetido ? 'Ya estaba guardado: ' : 'Guardado: ') + TXT[kind].t.toLowerCase() + ' ' + fm + (res.registro && res.registro.ok ? '. Registro del lote en su carpeta' : '') + (nota ? '. Quedó anotado: ' + nota : ''), nota ? 7000 : 0);
         return;
       }
-      error((res && res.motivo) || 'El servidor no guardó nada.', res && res.forzable);
+      error((res && res.motivo) || 'El servidor no guardó nada.');
     }).catch(function () {
-      error('No hubo respuesta del servidor. Puede que se haya guardado: pulsa ' + TXT[kind].b.toLowerCase() + ' otra vez; si ya estaba, no se duplica.', false);
+      error('No hubo respuesta del servidor. Puede que se haya guardado: pulsa ' + TXT[kind].b.toLowerCase() + ' otra vez; si ya estaba, no se duplica.');
     }).then(function () {
-      enviando = false; $('f-save').disabled = false; $('f-force').disabled = false; $('f-cancel').disabled = false; $('f-prog').hidden = true;
+      enviando = false; $('f-save').disabled = false; $('f-cancel').disabled = false; $('f-prog').hidden = true;
     });
   }
-  $('form').addEventListener('submit', function (e) { e.preventDefault(); enviar(false); });
-  $('f-force').addEventListener('click', function () { enviar(true); });
+  $('form').addEventListener('submit', function (e) { e.preventDefault(); enviar(); });
 
-  function toast(t) { var e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { e.hidden = true; }, 3200); }
+  function toast(t, ms) { var e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { e.hidden = true; }, ms || 3200); }
 
   $('btn-refresh').addEventListener('click', cargar);
   setInterval(function () { if (estado && !document.hidden) render(); }, 10 * 60000); // el día cambia aunque no haya datos nuevos
