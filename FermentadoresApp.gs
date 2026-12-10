@@ -529,3 +529,9 @@ function carpetaDelLote_(lote) {
   var r = app.getFoldersByName(CARPETA_RESPALDO);
   return r.hasNext() ? r.next() : app.createFolder(CARPETA_RESPALDO);
 }
+
+/** Se ejecuta a mano desde el editor: pide a Google los permisos que falten (Drive para el control de lotes y el registro por lote). */
+function autorizar() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+  return DriveApp.getFileById(HOJA_ID).getName();
+}
