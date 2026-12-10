@@ -168,10 +168,6 @@ a { color: var(--accent); }
 label { display: flex; flex-direction: column; gap: 4px; font-size: .88rem; font-weight: 700; color: var(--muted); min-width: 0; }
 select { font-family: var(--f-ui); font-size: 16px; font-weight: 600; color: var(--ink); background: var(--bg);
   border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 11px; min-height: 46px; width: 100%; }
-.lotin { display: flex; align-items: stretch; }
-.lotin b { font-family: var(--f-num); font-size: 16px; display: flex; align-items: center; padding: 0 10px; border: 1.5px solid var(--line);
-  border-right: 0; border-radius: 10px 0 0 10px; background: var(--chip); color: var(--ink); }
-.lotin input { border-radius: 0 10px 10px 0; }
 input, textarea { font-family: var(--f-num); font-size: 16px; color: var(--ink); background: var(--bg);
   border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 11px; min-height: 46px; width: 100%; }
 textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
@@ -248,11 +244,6 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       <label for="f-temp">Temperatura (°C)<input id="f-temp" inputmode="decimal" autocomplete="off" placeholder="ej. 0.5"></label>
       <label for="f-dens">Densidad (°P)<input id="f-dens" inputmode="decimal" autocomplete="off" placeholder="ej. 2.8"></label>
     </div>
-    <div id="grp-lot" class="row">
-      <label for="f-lot">Lote<span class="lotin"><b>L</b><input id="f-lot" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="2632301"></span></label>
-      <label for="f-prod">Producto<select id="f-prod"></select></label>
-      <label for="f-prod-otro" id="lbl-prod-otro" hidden>Nombre del producto nuevo<input id="f-prod-otro" autocomplete="off"></label>
-    </div>
     <div id="grp-key">
       <label for="f-key">Clave de planta<input id="f-key" type="password" autocomplete="current-password"></label>
     </div>
@@ -286,7 +277,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       <span><i style="border-color:var(--cold)"></i>Temperatura</span>
       <span><i style="border-color:var(--dens)"></i>Densidad</span>
       <span><i style="border-color:var(--marca-2);border-top-style:dotted"></i>Purga de cono</span>
-      <span><i style="border-color:var(--marca-4);border-top-style:dashed"></i>Abrir lote / vaciado</span>
+      <span><i style="border-color:var(--marca-4);border-top-style:dashed"></i>Lote / vaciado</span>
     </div>
     <h3>Movimientos y observaciones</h3>
     <ul class="hlist" id="h-list"></ul>
@@ -299,15 +290,10 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   "use strict";
   // ====== CONFIG: URL /exec de la web app de Apps Script ======
   var API = 'https://script.google.com/macros/s/AKfycbz2IRRaOMZPAO7pp3EXBoNtib0kjk3rbp5Z9pYurAR-nKpoOnc3jil5k8KqpVSNbvwUwA/exec';
-  var VERSION_PAGINA = 'V2.6';
+  var VERSION_PAGINA = 'V2.7';
   var FMS = ['FM01', 'FM02', 'FM03', 'FM04', 'FM05', 'FM06'];
-  // Quienes registran (el servidor V2 rechaza otros nombres) y productos para abrir lote.
+  // Quienes registran (el servidor rechaza otros nombres). El lote de cada FM lo pone el control de lotes.
   var QUIENES = ['Noelia Flores', 'Carolina Castro', 'Andrés De Stefano', 'Claude (funcionario IA)'];
-  var PRODUCTOS = ['Tortuguero American IPA', 'Puerto Viejo Sweet Stout', 'Escalante Irish Red Ale', 'Lalemana Helles',
-    'Hadouken Rice Lager', 'Rosa Brutal Brut IPA', 'Lágrimas de Cocodrilo', 'Hopyverse West Coast IPA', 'IPA San José Primate',
-    'Primate Lager', 'La Compa Irish Red Ale', 'Selva Roja Red Lager', 'Grifo Alto', 'DOTA', 'Soberanos Session IPA',
-    'Reishi Ginger Elixir', 'Reishi Root Elixir'];
-  var OTRO = '__otro__';
   var STALE_H = 24;            // lectura vieja: más de 24 h
   var SNAP_OLD_MIN = 10;       // foto de estados vieja: más de 10 min
 
@@ -326,16 +312,10 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   function num(v) { if (v === null || v === undefined) return null; var t = String(v).trim().replace(',', '.'); if (!t) return null; var n = Number(t); return isFinite(n) ? n : NaN; }
   function f1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
-  function opciones(sel, lista, vacio, extra) {
+  function opciones(sel, lista, vacio) {
     sel.textContent = '';
     var o0 = el('option', '', vacio); o0.value = ''; sel.appendChild(o0);
     lista.forEach(function (n) { var o = el('option', '', n); o.value = n; sel.appendChild(o); });
-    if (extra) { var ox = el('option', '', extra); ox.value = OTRO; sel.appendChild(ox); }
-  }
-  // Código de lote sugerido por la fecha: L + año (2 cifras) + día del año (3) + 01.
-  function loteSugerido(d) {
-    var ini = new Date(d.getFullYear(), 0, 1), dia = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - ini) / 864e5) + 1;
-    return String(d.getFullYear()).slice(2) + ('00' + dia).slice(-3) + '01';
   }
   function newId() { var a = new Uint8Array(9); (window.crypto || window.msCrypto).getRandomValues(a); return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
 
@@ -370,7 +350,8 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       if (r && r.clave) { pedirClave(); throw { quiet: true }; }
       if (!r || !r.ok) throw new Error((r && r.motivo) || 'Respuesta sin datos');
       aplicar(r.estado, Date.now());
-      $('status').textContent = 'Leído ' + fmtWhen(stamp(new Date())) + ' · página ' + VERSION_PAGINA + ', servidor ' + (r.servidor || '?');
+      $('status').textContent = 'Leído ' + fmtWhen(stamp(new Date())) + ' · página ' + VERSION_PAGINA + ', servidor ' + (r.servidor || '?')
+        + (r.control && !r.control.ok ? ' · lotes sin actualizar: no se pudo leer el control de lotes' : '');
       marcarFrescura();
     }).catch(function (err) {
       if (err && err.quiet) return;
@@ -475,7 +456,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       function btn(cls, txt, kind) { var b = el('button', 'btn ' + cls, txt); b.type = 'button'; b.disabled = dis; b.addEventListener('click', function () { abrir(fm, kind, s); }); a.appendChild(b); }
       btn('primary', 'Lectura', 'lectura');
       btn('', 'Purga', 'purga');
-      btn('small', con ? 'Vaciar' : 'Abrir lote', con ? 'vaciar' : 'lote');
+      if (con) btn('small', 'Vaciar', 'vaciar');
       var hb = el('button', 'btn small', 'Historial'); hb.type = 'button'; hb.disabled = !s;
       hb.addEventListener('click', function () { abrirHist(fm, s); }); a.appendChild(hb);
       c.appendChild(a);
@@ -487,7 +468,6 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   var TXT = {
     lectura: { t: 'Lectura', b: 'Guardar lectura' },
     purga: { t: 'Purga de cono', b: 'Registrar purga' },
-    lote: { t: 'Abrir lote', b: 'Abrir lote' },
     vaciar: { t: 'Vaciar', b: 'Vaciar' },
     clave: { t: 'Clave de planta', b: 'Entrar' }
   };
@@ -496,24 +476,15 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
     $('f-title').textContent = TXT[kind].t + (fm ? ' · ' + fm : '');
     $('f-ctx').textContent = kind === 'clave' ? 'La pide el servidor una vez en este teléfono.' : (s && s.estado === 'CON LOTE' ? s.lote + ' · ' + s.producto : 'Vacío');
     $('grp-read').hidden = kind !== 'lectura';
-    $('grp-lot').hidden = kind !== 'lote';
     $('grp-key').hidden = kind !== 'clave';
     $('grp-common').hidden = kind === 'clave'; $('lbl-note').hidden = kind === 'clave';
-    ['f-pres', 'f-temp', 'f-dens', 'f-lot', 'f-prod-otro', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
+    ['f-pres', 'f-temp', 'f-dens', 'f-note', 'f-key'].forEach(function (i) { $(i).value = ''; });
     $('f-when').value = inputNow();
-    $('lbl-when').textContent = kind === 'lote' ? 'Inoculación de la levadura' : 'Fecha y hora';
     var quien = ls('fmQuien'); $('f-who').value = QUIENES.indexOf(quien) >= 0 ? quien : '';
-    if (kind === 'lote') {
-      var prods = PRODUCTOS.slice();
-      (estado || []).forEach(function (x) { if (x.producto && prods.indexOf(x.producto) < 0) prods.push(x.producto); });
-      opciones($('f-prod'), prods, 'Elige el producto', 'Otro producto…');
-      $('lbl-prod-otro').hidden = true;
-      $('f-lot').value = loteSugerido(new Date()); form.loteAuto = true;
-    }
     $('f-save').textContent = TXT[kind].b + (fm ? ' ' + fm : '');
     limpiarError(); $('f-save').disabled = false; $('f-prog').hidden = true;
     $('scrim').hidden = false; $('sheet').hidden = false;
-    setTimeout(function () { var f = { lectura: 'f-pres', lote: 'f-prod', clave: 'f-key' }[kind] || 'f-who'; $(f).focus(); }, 30);
+    setTimeout(function () { var f = { lectura: 'f-pres', clave: 'f-key' }[kind] || 'f-who'; $(f).focus(); }, 30);
   }
   function limpiarError() { $('f-err').hidden = true; $('f-err').textContent = ''; }
   function error(t) { $('f-err').textContent = t; $('f-err').hidden = false; }
@@ -529,7 +500,7 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
 
   // ---------- historial ----------
   var hist = null, histPide = 0;
-  var ACCION = { 'LECTURA': 'Lectura', 'PURGA DE CONO': 'Purga de cono', 'LOTE': 'Abrir lote', 'VACIADO': 'Vaciado', 'OBSERVACION': 'Observación' };
+  var ACCION = { 'LECTURA': 'Lectura', 'PURGA DE CONO': 'Purga de cono', 'LOTE': 'Lote', 'VACIADO': 'Vaciado', 'OBSERVACION': 'Observación' };
   function esNum(v) { return typeof v === 'number' && isFinite(v); }
   function abrirHist(fm, s) {
     if (form) return;
@@ -637,9 +608,6 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
   }
 
   $('form').addEventListener('input', function () { if (form) form.sucio = true; });
-  $('f-prod').addEventListener('change', function () { $('lbl-prod-otro').hidden = $('f-prod').value !== OTRO; if (!$('lbl-prod-otro').hidden) $('f-prod-otro').focus(); });
-  $('f-lot').addEventListener('input', function () { if (form) form.loteAuto = false; var v = $('f-lot').value.replace(/\D/g, '').slice(0, 7); if (v !== $('f-lot').value) $('f-lot').value = v; });
-  $('f-when').addEventListener('change', function () { var d = new Date($('f-when').value); if (form && form.kind === 'lote' && form.loteAuto && !isNaN(d.getTime())) $('f-lot').value = loteSugerido(d); });
   opciones($('f-who'), QUIENES, 'Elige quién registra');
   $('f-cancel').addEventListener('click', function () { cerrar(false); });
   $('scrim').addEventListener('click', function () { if (hist) cerrarHist(); else cerrar(false); });
@@ -659,12 +627,6 @@ textarea { font-family: var(--f-ui); min-height: 60px; resize: vertical; }
       if (p === null && t === null && g === null) return { err: 'Anota la presión, la temperatura o la densidad.' };
       if (g !== null && (g < -3 || g > 35)) return { err: 'Densidad fuera de −3 a 35 °P.' };
       o.presion = p; o.temperatura = t; o.densidad = g;
-    } else if (k === 'lote') {
-      var dig = $('f-lot').value.replace(/\D/g, '');
-      o.lote = 'L' + dig;
-      o.producto = $('f-prod').value === OTRO ? $('f-prod-otro').value.trim() : $('f-prod').value;
-      if (dig.length !== 7) return { err: 'El lote lleva 7 números después de la L, por ejemplo 2632301.' };
-      if (!o.producto) return { err: 'Elige el producto.' };
     }
     return { datos: o };
   }

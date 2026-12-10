@@ -1,6 +1,6 @@
 // Prueba de la página contra el servidor simulado. Uso: node test/ui_test.js
 // Escenarios: carga, lectura, excepción guardada sin preguntar, cancelar con datos escritos,
-// clave de planta, sin conexión con foto guardada, abrir lote y vaciar.
+// clave de planta, sin conexión con foto guardada, vaciar y lotes desde el control de lotes.
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -105,29 +105,46 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   ok(regs.length === 1 && regs[0].carpeta === 'L2629501 - Lalemana' && regs[0].nombre.startsWith('REG-FM_L2629501_FM06_')
      && regs[0].filas.some(f => f && f[1] === 'VACIADO'), 'al vaciar, el registro del lote queda en su carpeta');
   ok((await pg.textContent('#toast')).includes('Registro del lote'), 'avisa que guardó el registro del lote');
-  await pg.locator('section[aria-label=FM06] >> button:text-is("Abrir lote")').click();
-  ok(/^26\d{3}01$/.test(await pg.inputValue('#f-lot')), 'sugiere el lote por la fecha');
-  ok((await pg.textContent('#lbl-when')) === 'Inoculación de la levadura', 'abrir lote pide la hora de inoculación');
+  ok(!(await pg.locator('button:text-is("Abrir lote")').count()), 'no hay Abrir lote en ningún fermentador');
+  ok((await pg.locator('section[aria-label=FM06] .actions button').allTextContents()).join('|') === 'Lectura|Purga|Historial', 'FM vacío: Lectura, Purga e Historial');
+  const lt = await (await pg.request.get('http://localhost:8765/exec?api=lote&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', lote: 'L2632501', producto: 'X', usuario: 'Noelia Flores', id: 'prueba-lote' })))).json();
+  ok(!lt.ok && lt.motivo.includes('control de lotes'), 'el servidor rechaza abrir lote');
+
+  // lote nuevo en el control de lotes: la app lo toma al leer
+  await pg.request.get('http://localhost:8765/__control?add=' + encodeURIComponent(JSON.stringify({ lote: 'L2632501', fecha: '2026-11-21', estilo: 'Irish Red Ale', marca: 'El Viaje', nombre: 'Escalante', fermentador: 'FV6', estatus: 'En fermentación' })));
+  await pg.click('#btn-refresh');
+  await pg.waitForSelector('section[aria-label=FM06] >> text=L2632501');
+  ok((await pg.textContent('section[aria-label=FM06]')).includes('Escalante Irish Red Ale'), 'FM06 con el lote del control de lotes');
+  const movsC = await (await pg.request.get('http://localhost:8765/__movs')).json();
+  ok(movsC.some(m => m[2] === 'LOTE' && m[3] === 'L2632501' && m[8] === 'Control de lotes (REG-TZ-001)' && m[0] === '2026-11-21 00:00'), 'fila LOTE registrada por el control de lotes');
+  ok(!movsC.some(m => m[2] === 'LOTE' && m[3] === 'L2629501'), 'el lote vaciado en la app no se reabre');
+  // el control cierra un lote: el FM queda vacío
+  await pg.request.get('http://localhost:8765/__control?set=' + encodeURIComponent(JSON.stringify({ lote: 'L2628201', estatus: 'Envasado' })));
+  await pg.click('#btn-refresh');
+  await pg.waitForSelector('section[aria-label=FM05] >> text=Vacío');
+  const movsD = await (await pg.request.get('http://localhost:8765/__movs')).json();
+  ok(movsD.some(m => m[2] === 'VACIADO' && m[3] === 'L2628201' && m[8] === 'Control de lotes (REG-TZ-001)'), 'lote cerrado en el control: FM vacío con fila VACIADO');
+  // control de lotes ilegible: la app sigue y lo dice
+  await pg.request.get('http://localhost:8765/__control?roto=1');
+  await pg.click('#btn-refresh'); await pg.waitForSelector('#status:has-text("Leído")');
+  ok((await pg.textContent('#status')).includes('no se pudo leer el control de lotes'), 'avisa si no pudo leer el control de lotes');
+  await pg.request.get('http://localhost:8765/__control?roto=0');
+  await pg.locator('section[aria-label=FM06] >> button:text-is("Purga")').click();
   ok((await pg.locator('#f-who option').allTextContents()).join('|').includes('Carolina Castro|Andrés De Stefano|Claude (funcionario IA)'), 'lista cerrada de quién registra');
-  await pg.fill('#f-lot', 'x2632-501'); ok((await pg.inputValue('#f-lot')) === '2632501', 'el lote solo acepta números');
-  await pg.selectOption('#f-prod', '__otro__'); ok(await pg.isVisible('#f-prod-otro'), 'Otro producto pide el nombre');
-  await pg.selectOption('#f-prod', 'Lalemana Helles'); ok(await pg.isHidden('#f-prod-otro'), 'producto de la lista');
-  await pg.click('#f-save'); await pg.waitForSelector('#sheet', { state: 'hidden' });
-  ok(await pg.locator('section[aria-label=FM06] >> text=L2632501').isVisible(), 'FM06 con lote nuevo');
-  ok((await pg.locator('section[aria-label=FM06] .dias .dnum').textContent()) === '0', 'lote recién inoculado en el día 0');
+  await pg.click('#f-cancel'); await pg.waitForSelector('#sheet', { state: 'hidden' });
   const ajeno = await (await pg.request.get('http://localhost:8765/exec?api=purga&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Fulano', id: 'prueba-ajeno' })))).json();
   ok(!ajeno.ok && ajeno.motivo.startsWith('Solo registran'), 'el servidor rechaza a quien no está en la lista');
   const alta = await (await pg.request.get('http://localhost:8765/exec?api=lectura&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Noelia Flores', densidad: 40, id: 'prueba-dens40' })))).json();
   ok(!alta.ok && alta.motivo.startsWith('Densidad fuera'), 'el servidor rechaza densidad fuera de rango');
   const est = await (await pg.request.get('http://localhost:8765/exec?api=estado')).json();
-  ok(est.servidor === 'V3' && est.estado.find(x => x.fm === 'FM02').densidad === 3.2, 'estado trae la densidad (servidor V3)');
+  ok(est.servidor === 'V4' && est.estado.find(x => x.fm === 'FM02').densidad === 3.2 && est.control.ok, 'estado trae la densidad y el control de lotes (servidor V4)');
 
   // sin conexión: muestra la foto guardada con aviso
   await pg.request.get('http://localhost:8765/__down?v=1');
   await pg.click('#btn-refresh');
   await pg.waitForSelector('.banner.bad');
   ok((await pg.textContent('#banner')).includes('última foto guardada'), 'aviso de sin servidor con foto');
-  ok(await pg.locator('text=L2632501').isVisible(), 'los datos siguen en pantalla');
+  ok(await pg.locator('section[aria-label=FM06] .code').filter({ hasText: 'L2632501' }).isVisible(), 'los datos siguen en pantalla');
   await pg.request.get('http://localhost:8765/__down?v=0');
   await pg.screenshot({ path: path.join(__dirname, 'captura_400.png'), fullPage: true });
   ok(!errs.length, 'sin errores de JavaScript ' + errs.join(' | '));

@@ -1,5 +1,5 @@
 /**
- * FermentadoresApp.gs — servidor de la app de fermentadores de Hammurabier (V3).
+ * FermentadoresApp.gs — servidor de la app de fermentadores de Hammurabier (V4).
  *
  * Web app de Apps Script (proyecto aparte) que abre la hoja Bitacora_Fermentadores_2026
  * (SISTEMA DE INOCUIDAD 2026 / 05 - Trazabilidad). Ejecuta como el dueño.
@@ -8,7 +8,7 @@
  *   estado                              → { ok, estado: [fila por FM], servidor }
  *   lectura {fm, fecha, presion, temperatura, densidad (°P), usuario, nota, id, forzar}
  *   purga   {fm, fecha, usuario, nota, id, forzar}
- *   lote    {fm, fecha, lote, producto, usuario, nota, id, forzar}
+ *   lote    → rechazado: el lote de cada FM se lee del control de lotes (V4)
  *   vaciar  {fm, fecha, usuario, nota, id, forzar}
  *   historial {fm, n}                   → últimos n movimientos del FM
  * Toda escritura devuelve { ok, estado } o { ok:false, motivo, forzable }.
@@ -20,6 +20,14 @@
  * App Fermentadores/Registros por lote. La escritura no falla si el registro falla:
  * la respuesta trae registro: { ok, url | motivo }.
  *
+ * Lotes desde el control de lotes (V4): nadie abre un lote en la app. En cada llamada,
+ * el lote de cada FM sale de REG-TZ-001_Registro_Lotes_2026.xlsx (05 - Trazabilidad/
+ * Control de Lotes): el lote activo (estatus que no es envasado/embotellado) más reciente
+ * con Fermentador FVn va a FMn. Si cambia, la app lo pone en Fermentadores y deja una fila
+ * LOTE (o VACIADO, si el control cerró el lote) en Movimientos, registrada por
+ * «Control de lotes (REG-TZ-001)». Un lote que la app ya vació en ese FM no se reabre:
+ * el control lo cierra cuando Andrés avisa.
+ *
  * Clave de planta: si la propiedad de script CLAVE existe, cada llamada debe
  * traer &clave=<CLAVE>; si no, responde { ok:false, clave:true }.
  *
@@ -28,7 +36,7 @@
  * bajo LockService; un id repetido se rechaza (reintentar es seguro).
  */
 
-var VERSION = 'V3';
+var VERSION = 'V4';
 var HOJA_ID = '1s8XtSHaJ27FXtrG-vy897btuI73Y5RN66qZWa2aYUJk'; // Bitacora_Fermentadores_2026
 var HOJA_ESTADO = 'Fermentadores';
 var HOJA_MOVS = 'Movimientos';
@@ -50,6 +58,13 @@ var CARPETA_LOTES = 'Lotes';                       // hermana de la hoja, en 05 
 var CARPETA_APP = 'App Fermentadores';             // respaldo: App Fermentadores/Registros por lote
 var CARPETA_RESPALDO = 'Registros por lote';
 
+var CONTROL_ID = '15hiIvleHuZ40CHRjlLLuKJNZfs1GSv9g';     // REG-TZ-001_Registro_Lotes_2026.xlsx
+var CONTROL_NOMBRE = 'REG-TZ-001_Registro_Lotes_2026.xlsx';
+var CONTROL_CARPETA = 'Control de Lotes';          // hermana de la hoja, en 05 - Trazabilidad
+var CONTROL_HOJA = 'Registro Lotes';
+var CONTROL_USUARIO = 'Control de lotes (REG-TZ-001)';
+var CERRADO = /envasad|embotellad|vaciad|cerrad|anulad|descartad/i;
+
 var CON_LOTE = 'CON LOTE';
 var VACIO = 'VACIO';
 
@@ -63,11 +78,11 @@ function doGet(e) {
   if (clave && String(p.clave || '') !== clave) return json_({ ok: false, clave: true, motivo: 'Clave de planta incorrecta.' });
   try {
     switch (api) {
-      case 'estado':    return json_({ ok: true, estado: leerEstado_(), servidor: VERSION });
+      case 'estado':    var ctl = sincronizar_(); return json_({ ok: true, estado: leerEstado_(), servidor: VERSION, control: ctl });
       case 'historial': return json_({ ok: true, movimientos: historial_(datos) });
       case 'lectura':   return json_(escribir_(datos, lectura_));
       case 'purga':     return json_(escribir_(datos, purga_));
-      case 'lote':      return json_(escribir_(datos, lote_));
+      case 'lote':      return json_(rechazo_('Los lotes no se abren en la app: se leen del control de lotes (REG-TZ-001). Avisa a Andrés.'));
       case 'vaciar':    return json_(escribir_(datos, vaciar_));
       default:          return json_({ ok: false, motivo: 'Función desconocida: ' + api });
     }
@@ -122,6 +137,190 @@ function leerEstado_() {
       _fila: o ? o.fila : 0
     };
   });
+}
+
+// ---------- control de lotes (REG-TZ-001) ----------
+
+/** Filas del control de lotes: [{lote, fecha 'AAAA-MM-DD', estilo, marca, nombre, fermentador, estatus}]. */
+function leerControl_() {
+  var f = archivoControl_();
+  var cache = CacheService.getScriptCache(), clave = 'ctl_' + f.getId() + '_' + f.getLastUpdated().getTime();
+  var hit = cache.get(clave);
+  if (hit) return JSON.parse(hit);
+  var filas = filasXlsx_(f.getBlob(), CONTROL_HOJA);
+  var cab = -1;
+  for (var i = 0; i < filas.length && cab < 0; i++) if (String(filas[i][0] || '').trim() === 'Nº Lote') cab = i;
+  if (cab < 0) throw new Error('El control de lotes no tiene la columna «Nº Lote».');
+  var col = {};
+  filas[cab].forEach(function (t, j) { col[String(t || '').trim()] = j; });
+  var c = function (r, n) { return col[n] === undefined ? '' : String(r[col[n]] === undefined ? '' : r[col[n]]).trim(); };
+  var out = [];
+  filas.slice(cab + 1).forEach(function (r) {
+    var lote = c(r, 'Nº Lote').toUpperCase();
+    if (!/^L\d{7}$/.test(lote)) return;
+    out.push({ lote: lote, fecha: fechaSerial_(c(r, 'Fecha Producción')), estilo: c(r, 'Estilo'), marca: c(r, 'Marca'),
+               nombre: c(r, 'Nombre Comercial'), fermentador: c(r, 'Fermentador').toUpperCase(), estatus: c(r, 'Estatus') });
+  });
+  try { cache.put(clave, JSON.stringify(out), 21600); } catch (e) { /* más de 100 KB: sin caché */ }
+  return out;
+}
+
+function archivoControl_() {
+  try { var f = DriveApp.getFileById(CONTROL_ID); if (!f.isTrashed()) return f; } catch (e) { /* buscar por nombre */ }
+  var padres = DriveApp.getFileById(HOJA_ID).getParents();
+  if (padres.hasNext()) {
+    var cs = padres.next().getFoldersByName(CONTROL_CARPETA);
+    if (cs.hasNext()) { var it = cs.next().getFilesByName(CONTROL_NOMBRE); if (it.hasNext()) return it.next(); }
+  }
+  throw new Error('No encuentro ' + CONTROL_NOMBRE + ' en 05 - Trazabilidad/' + CONTROL_CARPETA + '.');
+}
+
+/** Número de serie de Excel o texto de fecha → 'AAAA-MM-DD' ('' si no se entiende). */
+function fechaSerial_(v) {
+  if (/^\d+(\.\d+)?$/.test(v)) {
+    var d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(v)) * 864e5);
+    return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+  }
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+  return m ? m[0] : '';
+}
+
+/** Valores de una hoja de un .xlsx (texto; números y fechas como número), sin convertir el archivo. */
+function filasXlsx_(blob, nombreHoja) {
+  blob.setContentType('application/zip');
+  var partes = {};
+  Utilities.unzip(blob).forEach(function (b) { partes[b.getName()] = b; });
+  var xml = function (n) { if (!partes[n]) throw new Error('El .xlsx no tiene ' + n); return XmlService.parse(partes[n].getDataAsString('UTF-8')).getRootElement(); };
+  var NS = XmlService.getNamespace('http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+  var NSR = XmlService.getNamespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+  var rid = null;
+  xml('xl/workbook.xml').getChild('sheets', NS).getChildren('sheet', NS).forEach(function (h) {
+    if (h.getAttribute('name').getValue() === nombreHoja) rid = h.getAttribute('id', NSR).getValue();
+  });
+  if (!rid) throw new Error('El control de lotes no tiene la hoja «' + nombreHoja + '».');
+  var ruta = null;
+  xml('xl/_rels/workbook.xml.rels').getChildren().forEach(function (r) {
+    if (r.getAttribute('Id').getValue() === rid) ruta = r.getAttribute('Target').getValue();
+  });
+  ruta = ruta.charAt(0) === '/' ? ruta.slice(1) : 'xl/' + ruta;
+  var textos = [];
+  if (partes['xl/sharedStrings.xml']) {
+    var todo = function (e) { return e.getName() === 't' ? e.getText() : e.getChildren().map(todo).join(''); };
+    xml('xl/sharedStrings.xml').getChildren('si', NS).forEach(function (si) {
+      textos.push(si.getChildren().filter(function (e) { return e.getName() !== 'rPh'; }).map(todo).join(''));
+    });
+  }
+  var filas = [];
+  xml(ruta).getChild('sheetData', NS).getChildren('row', NS).forEach(function (row) {
+    var fila = [], n = Number(row.getAttribute('r').getValue()) - 1;
+    row.getChildren('c', NS).forEach(function (c) {
+      var ref = c.getAttribute('r').getValue().replace(/\d+$/, ''), j = 0;
+      for (var k = 0; k < ref.length; k++) j = j * 26 + ref.charCodeAt(k) - 64;
+      var t = c.getAttribute('t') ? c.getAttribute('t').getValue() : '', v = c.getChild('v', NS), val = '';
+      if (t === 's') val = v ? textos[Number(v.getText())] : '';
+      else if (t === 'inlineStr') { var is = c.getChild('is', NS); val = is ? is.getValue() : ''; }
+      else val = v ? v.getText() : '';
+      fila[j - 1] = val;
+    });
+    filas[n] = fila;
+  });
+  for (var i = 0; i < filas.length; i++) if (!filas[i]) filas[i] = [];
+  return filas;
+}
+
+function productoControl_(x) {
+  var p = x.nombre || '';
+  if (x.estilo && p.toLowerCase().indexOf(x.estilo.toLowerCase()) < 0) p += (p ? ' ' : '') + x.estilo;
+  if (x.marca && x.marca !== 'El Viaje' && p.indexOf(x.marca) < 0) p += ' · ' + x.marca;
+  return p;
+}
+
+/** Qué hay que cambiar en Fermentadores para que siga al control de lotes. Puro: no escribe. */
+function planControl_(control, estado, vaciado) {
+  var activo = {}, conocido = {};
+  control.forEach(function (x) {
+    conocido[x.lote] = x;
+    var m = /^F[VM]0?([1-6])$/.exec(x.fermentador);
+    if (!m || CERRADO.test(x.estatus)) return;
+    var fm = 'FM0' + m[1];
+    if (!activo[fm] || x.fecha > activo[fm].fecha || (x.fecha === activo[fm].fecha && x.lote > activo[fm].lote)) activo[fm] = x;
+  });
+  var plan = [];
+  estado.forEach(function (s) {
+    var c = activo[s.fm], con = s.estado === CON_LOTE;
+    if (c) {
+      if (con && s.lote === c.lote) return;
+      if (vaciado(s.fm, c.lote)) { if (!con) return; }
+      else { plan.push({ fm: s.fm, accion: 'LOTE', lote: c.lote, producto: productoControl_(c), fecha: c.fecha, antes: con ? s : null, antesConocido: con && !!conocido[s.lote] }); return; }
+    }
+    if (con && conocido[s.lote] && CERRADO.test(conocido[s.lote].estatus))
+      plan.push({ fm: s.fm, accion: 'VACIADO', lote: s.lote, estatus: conocido[s.lote].estatus });
+  });
+  return plan;
+}
+
+/** vaciado(fm, lote): ¿la app ya vació ese lote en ese FM? Lee Movimientos solo si se pregunta. */
+function vaciados_() {
+  var out = null;
+  return function (fm, lote) { if (!out) out = leerVaciados_(); return !!out[fm + '|' + lote]; };
+}
+
+function leerVaciados_() {
+  var h = hoja_(HOJA_MOVS), ult = h.getLastRow(), out = {};
+  if (ult < 2) return out;
+  var desde = Math.max(2, ult - 1999);
+  h.getRange(desde, 1, ult - desde + 1, M_COLS).getValues().forEach(function (r) {
+    if (texto_(r[M.ACCION - 1]) === 'VACIADO') out[texto_(r[M.FM - 1]) + '|' + texto_(r[M.LOTE - 1])] = true;
+  });
+  return out;
+}
+
+/** Lleva Fermentadores al control de lotes. Nunca lanza: devuelve { ok, cambios | motivo }. */
+function sincronizar_(conLock) {
+  try {
+    var control = leerControl_();
+    var plan = planControl_(control, leerEstado_(), vaciados_());
+    if (!plan.length) return { ok: true, cambios: 0 };
+    var lock = null;
+    if (!conLock) { lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return { ok: false, motivo: 'Hoja ocupada; se sincroniza en la próxima lectura.' }; }
+    try {
+      plan = planControl_(control, leerEstado_(), vaciados_());
+      plan.forEach(aplicarControl_);
+      SpreadsheetApp.flush();
+    } finally { if (lock) lock.releaseLock(); }
+    return { ok: true, cambios: plan.length };
+  } catch (e) {
+    console.error('sincronizar_: ' + e);
+    return { ok: false, motivo: 'No se pudo leer el control de lotes: ' + String(e && e.message || e) };
+  }
+}
+
+function aplicarControl_(p) {
+  var ahora = ahora_();
+  var fila = hoja_(HOJA_ESTADO).getRange(leerEstado_().filter(function (x) { return x.fm === p.fm; })[0]._fila, 1, 1, E_COLS);
+  var r = fila.getValues()[0], id = 'ctl-' + p.fm + '-' + p.lote + '-' + p.accion.toLowerCase();
+  var limpiar = function () {
+    r[E.PRESION - 1] = ''; r[E.F_PRESION - 1] = ''; r[E.TEMP - 1] = ''; r[E.F_TEMP - 1] = ''; r[E.PURGA - 1] = '';
+    r[E.DENS - 1] = ''; r[E.F_DENS - 1] = '';
+  };
+  if (p.accion === 'LOTE') {
+    var desde = p.fecha ? p.fecha + ' 00:00' : ahora;
+    var nota = 'Lote leído del control de lotes (REG-TZ-001); fecha de producción, hora no registrada.';
+    if (p.antes) nota = '[LOTE sobre ' + p.antes.lote + ' sin vaciado' + (p.antesConocido ? '' : '; ' + p.antes.lote + ' no figura en el control de lotes') + '] ' + nota;
+    hoja_(HOJA_MOVS).appendRow([desde, p.fm, 'LOTE', p.lote, p.producto, '', '', nota, CONTROL_USUARIO, ahora, id, '']);
+    r[E.ESTADO - 1] = CON_LOTE; r[E.LOTE - 1] = p.lote; r[E.PRODUCTO - 1] = p.producto; r[E.DESDE - 1] = desde; limpiar();
+    if (desde > texto_(r[E.ULT_MOV - 1])) r[E.ULT_MOV - 1] = desde;
+    r[E.CONFIRMADO - 1] = 'SI';
+    fila.setValues([r]);
+    if (p.antes && p.antesConocido) exportarLote_(p.fm, p.antes.lote, p.antes.producto, desde);
+  } else {
+    hoja_(HOJA_MOVS).appendRow([ahora, p.fm, 'VACIADO', p.lote, texto_(r[E.PRODUCTO - 1]), '', '', 'Cerrado en el control de lotes (REG-TZ-001): «' + p.estatus + '». Hora del vaciado no registrada.', CONTROL_USUARIO, ahora, id, '']);
+    var prod = texto_(r[E.PRODUCTO - 1]);
+    r[E.ESTADO - 1] = VACIO; r[E.LOTE - 1] = ''; r[E.PRODUCTO - 1] = ''; r[E.DESDE - 1] = ahora; limpiar();
+    r[E.ULT_MOV - 1] = ahora; r[E.CONFIRMADO - 1] = 'SI';
+    fila.setValues([r]);
+    exportarLote_(p.fm, p.lote, prod, ahora);
+  }
 }
 
 function historial_(d) {
@@ -181,6 +380,7 @@ function escribir_(d, accion) {
   if (!lock.tryLock(20000)) return rechazo_('La hoja está ocupada. Intenta de nuevo en unos segundos.');
   try {
     if (idUsado_(id)) return { ok: true, repetido: true, estado: leerEstado_() };
+    sincronizar_(true);
     var estado = leerEstado_();
     var actual = estado.filter(function (x) { return x.fm === fm; })[0];
     if (!actual._fila) return rechazo_('La pestaña Fermentadores no tiene la fila de ' + fm + '.');
@@ -263,35 +463,6 @@ function purga_(d, act, estado, fecha) {
     ok: true,
     mov: [fecha, act.fm, 'PURGA DE CONO', act.lote, act.producto, '', '', nota_(d, extra)],
     cambios: function (r) { if (fecha >= texto_(r[E.PURGA - 1])) r[E.PURGA - 1] = fecha; }
-  };
-}
-
-function lote_(d, act, estado, fecha) {
-  var lote = String(d.lote || '').trim().toUpperCase();
-  var prod = String(d.producto || '').trim();
-  if (!/^L\d{7}$/.test(lote)) return rechazo_('El lote va como L + 7 dígitos, por ejemplo L2632301.');
-  if (!prod) return rechazo_('Falta el producto.');
-  var extras = [];
-  if (act.estado === CON_LOTE) {
-    if (act.lote === lote) return rechazo_(act.fm + ' ya tiene el lote ' + lote + '.');
-    if (!d.forzar) return rechazo_(act.fm + ' todavía tiene el lote ' + act.lote + '. ¿Reemplazarlo sin registrar el vaciado?', true);
-    extras.push('[LOTE sobre ' + act.lote + ' sin vaciado]');
-  }
-  var anterior = act.estado === CON_LOTE ? { fm: act.fm, lote: act.lote, producto: act.producto } : null;
-  var otro = estado.filter(function (x) { return x.fm !== act.fm && x.estado === CON_LOTE && x.lote === lote; })[0];
-  if (otro) {
-    if (!d.forzar) return rechazo_('El lote ' + lote + ' ya está en ' + otro.fm + '. ¿Abrirlo también en ' + act.fm + '?', true);
-    extras.push('[LOTE ' + lote + ' también en ' + otro.fm + ']');
-  }
-  return {
-    ok: true,
-    mov: [fecha, act.fm, 'LOTE', lote, prod, '', '', nota_(d, extras.join(' '))],
-    exportar: anterior,
-    cambios: function (r) {
-      r[E.ESTADO - 1] = CON_LOTE; r[E.LOTE - 1] = lote; r[E.PRODUCTO - 1] = prod; r[E.DESDE - 1] = fecha;
-      r[E.PRESION - 1] = ''; r[E.F_PRESION - 1] = ''; r[E.TEMP - 1] = ''; r[E.F_TEMP - 1] = ''; r[E.PURGA - 1] = '';
-      r[E.DENS - 1] = ''; r[E.F_DENS - 1] = '';
-    }
   };
 }
 
