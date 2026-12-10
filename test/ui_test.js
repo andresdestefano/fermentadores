@@ -1,5 +1,5 @@
 // Prueba de la página contra el servidor simulado. Uso: node test/ui_test.js
-// Escenarios: carga, lectura, rechazo forzable y "Guardar igual", cancelar con datos escritos,
+// Escenarios: carga, lectura, excepción guardada sin preguntar, cancelar con datos escritos,
 // clave de planta, sin conexión con foto guardada, abrir lote y vaciar.
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -65,15 +65,13 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   await pg.waitForSelector('#hsheet', { state: 'hidden' });
   ok(await pg.isHidden('#scrim'), 'Cerrar quita el historial');
 
-  // lectura en FM03 vacío: rechazo forzable
+  // lectura en FM03 vacío: se guarda sin preguntar y queda anotada
   await pg.locator('section[aria-label=FM03] >> button:text-is("Lectura")').click();
   await pg.fill('#f-temp', '18');
   await pg.click('#f-save');
-  await pg.waitForSelector('#f-err:not([hidden])');
-  ok((await pg.textContent('#f-err')).includes('figura vacío'), 'rechazo con motivo en rojo');
-  ok(await pg.isVisible('#f-force'), 'aparece Guardar igual');
-  await pg.click('#f-force');
   await pg.waitForSelector('#sheet', { state: 'hidden' });
+  ok(!(await pg.locator('#f-force').count()), 'no hay botón Guardar igual');
+  ok((await pg.textContent('#toast')).includes('Quedó anotado: FM03 figura vacío.'), 'avisa la excepción sin pedir permiso');
   const movs = await (await pg.request.get('http://localhost:8765/__movs')).json();
   ok(movs.some(m => String(m[7]).includes('[LECTURA con FM03 figurando VACIO]')), 'excepción queda con nota entre corchetes');
 
