@@ -36,7 +36,7 @@
  * bajo LockService; un id repetido se rechaza (reintentar es seguro).
  */
 
-var VERSION = 'V4.1';
+var VERSION = 'V4.2';
 var HOJA_ID = '1s8XtSHaJ27FXtrG-vy897btuI73Y5RN66qZWa2aYUJk'; // Bitacora_Fermentadores_2026
 var HOJA_ESTADO = 'Fermentadores';
 var HOJA_MOVS = 'Movimientos';
@@ -317,7 +317,10 @@ function aplicarControl_(p) {
     var nota = 'Lote leído del control de lotes (REG-TZ-001); fecha de producción, hora no registrada.';
     if (p.antes) nota = '[LOTE sobre ' + p.antes.lote + ' sin vaciado' + (p.antesConocido ? '' : '; ' + p.antes.lote + ' no figura en el control de lotes') + '] ' + nota;
     hoja_(HOJA_MOVS).appendRow([desde, p.fm, 'LOTE', p.lote, p.producto, '', '', nota, CONTROL_USUARIO, ahora, id, '']);
-    r[E.ESTADO - 1] = CON_LOTE; r[E.LOTE - 1] = p.lote; r[E.PRODUCTO - 1] = p.producto; r[E.DESDE - 1] = desde; limpiar();
+    r[E.ESTADO - 1] = CON_LOTE; r[E.LOTE - 1] = p.lote; r[E.PRODUCTO - 1] = p.producto; r[E.DESDE - 1] = desde;
+    // Lote nuevo: lecturas en blanco. Corrección (el lote que tenía la app no figura en el control): mismo
+    // contenido en el tanque, se conservan la última presión, temperatura, densidad y purga.
+    if (!p.antes || p.antesConocido) limpiar();
     if (desde > texto_(r[E.ULT_MOV - 1])) r[E.ULT_MOV - 1] = desde;
     r[E.CONFIRMADO - 1] = 'SI';
     fila.setValues([r]);

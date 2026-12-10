@@ -137,7 +137,7 @@ const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) p
   const alta = await (await pg.request.get('http://localhost:8765/exec?api=lectura&datos=' + encodeURIComponent(JSON.stringify({ fm: 'FM06', fecha: '2026-11-28 08:00', usuario: 'Noelia Flores', densidad: 40, id: 'prueba-dens40' })))).json();
   ok(!alta.ok && alta.motivo.startsWith('Densidad fuera'), 'el servidor rechaza densidad fuera de rango');
   const est = await (await pg.request.get('http://localhost:8765/exec?api=estado')).json();
-  ok(est.servidor === 'V4.1' && est.estado.find(x => x.fm === 'FM02').densidad === 3.2 && est.control.ok, 'estado trae la densidad y el control de lotes (servidor V4.1)');
+  ok(est.servidor === 'V4.2' && est.estado.find(x => x.fm === 'FM02').densidad === 3.2 && est.control.ok, 'estado trae la densidad y el control de lotes (servidor V4.2)');
 
   // sin conexión: muestra la foto guardada con aviso
   await pg.request.get('http://localhost:8765/__down?v=1');
