@@ -36,7 +36,7 @@
  * bajo LockService; un id repetido se rechaza (reintentar es seguro).
  */
 
-var VERSION = 'V4';
+var VERSION = 'V4.1';
 var HOJA_ID = '1s8XtSHaJ27FXtrG-vy897btuI73Y5RN66qZWa2aYUJk'; // Bitacora_Fermentadores_2026
 var HOJA_ESTADO = 'Fermentadores';
 var HOJA_MOVS = 'Movimientos';
@@ -185,47 +185,56 @@ function fechaSerial_(v) {
   return m ? m[0] : '';
 }
 
-/** Valores de una hoja de un .xlsx (texto; números y fechas como número), sin convertir el archivo. */
+/** Valores de una hoja de un .xlsx (texto; números y fechas como número), sin convertir el archivo.
+ *  Lee el XML con expresiones regulares: XmlService tarda más de un minuto con las ~12 000 celdas del REG-TZ-001. */
 function filasXlsx_(blob, nombreHoja) {
   blob.setContentType('application/zip');
   var partes = {};
   Utilities.unzip(blob).forEach(function (b) { partes[b.getName()] = b; });
-  var xml = function (n) { if (!partes[n]) throw new Error('El .xlsx no tiene ' + n); return XmlService.parse(partes[n].getDataAsString('UTF-8')).getRootElement(); };
-  var NS = XmlService.getNamespace('http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-  var NSR = XmlService.getNamespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
-  var rid = null;
-  xml('xl/workbook.xml').getChild('sheets', NS).getChildren('sheet', NS).forEach(function (h) {
-    if (h.getAttribute('name').getValue() === nombreHoja) rid = h.getAttribute('id', NSR).getValue();
-  });
+  var txt = function (n) { if (!partes[n]) throw new Error('El .xlsx no tiene ' + n); return partes[n].getDataAsString('UTF-8'); };
+  var attr = function (tag, n) { var m = new RegExp('(?:^|\\s)' + n + '="([^"]*)"').exec(tag); return m ? xmlTexto_(m[1]) : null; };
+  var rid = null, m, re = /<sheet\b([^>]*)\/?>/g, wb = txt('xl/workbook.xml');
+  while ((m = re.exec(wb))) if (attr(m[1], 'name') === nombreHoja) rid = attr(m[1], 'r:id');
   if (!rid) throw new Error('El control de lotes no tiene la hoja «' + nombreHoja + '».');
-  var ruta = null;
-  xml('xl/_rels/workbook.xml.rels').getChildren().forEach(function (r) {
-    if (r.getAttribute('Id').getValue() === rid) ruta = r.getAttribute('Target').getValue();
-  });
+  var ruta = null, rels = txt('xl/_rels/workbook.xml.rels');
+  re = /<Relationship\b([^>]*)\/?>/g;
+  while ((m = re.exec(rels))) if (attr(m[1], 'Id') === rid) ruta = attr(m[1], 'Target');
   ruta = ruta.charAt(0) === '/' ? ruta.slice(1) : 'xl/' + ruta;
   var textos = [];
   if (partes['xl/sharedStrings.xml']) {
-    var todo = function (e) { return e.getName() === 't' ? e.getText() : e.getChildren().map(todo).join(''); };
-    xml('xl/sharedStrings.xml').getChildren('si', NS).forEach(function (si) {
-      textos.push(si.getChildren().filter(function (e) { return e.getName() !== 'rPh'; }).map(todo).join(''));
-    });
+    re = /<si>([\s\S]*?)<\/si>/g; var ss = txt('xl/sharedStrings.xml');
+    while ((m = re.exec(ss))) textos.push(textoT_(m[1].replace(/<rPh\b[\s\S]*?<\/rPh>/g, '')));
   }
-  var filas = [];
-  xml(ruta).getChild('sheetData', NS).getChildren('row', NS).forEach(function (row) {
-    var fila = [], n = Number(row.getAttribute('r').getValue()) - 1;
-    row.getChildren('c', NS).forEach(function (c) {
-      var ref = c.getAttribute('r').getValue().replace(/\d+$/, ''), j = 0;
+  var filas = [], hoja = txt(ruta), reF = /<row\b([^>]*)>([\s\S]*?)<\/row>/g, reC = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, f, c;
+  while ((f = reF.exec(hoja))) {
+    var fila = [];
+    reC.lastIndex = 0;
+    while ((c = reC.exec(f[2]))) {
+      var ref = (attr(c[1], 'r') || '').replace(/\d+$/, ''), j = 0;
       for (var k = 0; k < ref.length; k++) j = j * 26 + ref.charCodeAt(k) - 64;
-      var t = c.getAttribute('t') ? c.getAttribute('t').getValue() : '', v = c.getChild('v', NS), val = '';
-      if (t === 's') val = v ? textos[Number(v.getText())] : '';
-      else if (t === 'inlineStr') { var is = c.getChild('is', NS); val = is ? is.getValue() : ''; }
-      else val = v ? v.getText() : '';
-      fila[j - 1] = val;
-    });
-    filas[n] = fila;
-  });
+      var t = attr(c[1], 't') || '', cuerpo = c[2] || '', v = /<v>([\s\S]*?)<\/v>/.exec(cuerpo), val = '';
+      if (t === 's') val = v ? textos[Number(v[1])] : '';
+      else if (t === 'inlineStr') val = textoT_(cuerpo);
+      else val = v ? xmlTexto_(v[1]) : '';
+      if (j) fila[j - 1] = val;
+    }
+    filas[Number(attr(f[1], 'r')) - 1] = fila;
+  }
   for (var i = 0; i < filas.length; i++) if (!filas[i]) filas[i] = [];
   return filas;
+}
+
+function textoT_(x) {
+  var out = '', m, re = /<t\b[^>]*>([\s\S]*?)<\/t>|<t\b[^>]*\/>/g;
+  while ((m = re.exec(x))) out += xmlTexto_(m[1] || '');
+  return out;
+}
+
+function xmlTexto_(s) {
+  return String(s).replace(/&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);/g, function (_, e) {
+    if (e.charAt(0) === '#') return String.fromCharCode(e.charAt(1) === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
+    return { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[e];
+  });
 }
 
 function productoControl_(x) {
